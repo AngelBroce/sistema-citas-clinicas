@@ -71,12 +71,12 @@ import Appointments from '../../components/Appointments.astro';
           Especialistas en turno y sus consultorios asignados para la atención presencial de citas.
         </p>
       </div>
-      <a href="/secretaria/medicos" class="button secondary" style="font-size: 12px; padding: 6px 14px; white-space: nowrap;">
+      <a href="/secretaria/medicos" class="button secondary" style="font-size: 12px; padding: 6px 14px; white-space: normal; max-width: 100%;">
         Ver todos los médicos y consultorios →
       </a>
     </div>
 
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px;">
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px;">
       {data.medicos.map(m => {
         const espRel = data.medicos_especialidades.find(e => e.medico_id === m.id);
         const esp = data.especialidades.find(e => e.id === espRel?.especialidad_id);

@@ -46,8 +46,8 @@ import Layout from '../layouts/Layout.astro';
       </p>
 
       <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 18px; background: #090d16; border: 1px solid #1e293b; border-radius: 14px;">
-        <div style="background: #ffffff; padding: 12px; border-radius: 12px; box-shadow: 0 10px 30px rgba(16, 185, 129, 0.25); display: flex; align-items: center; justify-content: center; min-width: 220px; min-height: 220px;">
-          <img id="wa-qr-image" src="" alt="Código QR Oficial WhatsApp MedPulse" style="width: 200px; height: 200px; display: none; border-radius: 6px;" />
+        <div style="background: #ffffff; padding: 12px; border-radius: 12px; box-shadow: 0 10px 30px rgba(16, 185, 129, 0.25); display: flex; align-items: center; justify-content: center; width: 220px; max-width: 100%; min-height: 220px;">
+          <img id="wa-qr-image" src="" alt="Código QR Oficial WhatsApp MedPulse" style="width: 200px; max-width: 100%; height: auto; display: none; border-radius: 6px;" />
           <div id="wa-qr-placeholder" style="text-align: center; color: #0f172a; padding: 16px;">
             <strong style="font-size: 13px; display: block;">Cargando QR...</strong>
             <small style="color: #475569; font-size: 11px;">Conectando con servidor WhatsApp</small>
@@ -80,13 +80,13 @@ import Layout from '../layouts/Layout.astro';
     </section>
 
     <!-- COLUMNA DERECHA: REGLAS Y MONITOREO DE CITAS DESDE WHATSAPP -->
-    <div style="display: flex; flex-direction: column; gap: 18px;">
+    <div style="display: flex; flex-direction: column; gap: 18px; min-width: 0;">
       <section class="card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
           <h2 style="margin: 0; font-size: 16px; color: #f8fafc;">🛡️ Guardrails Clínicos del Bot</h2>
           <span class="badge blue" style="font-size: 11px;">Webhook Meta Cloud API</span>
         </div>
-        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px;">
           <div style="padding: 10px; background: #0f172a; border: 1px solid #1e293b; border-radius: 10px;">
             <strong style="display: block; font-size: 12px; color: #34d399; margin-bottom: 4px;">✓ Triaje de 3 Niveles</strong>
             <span style="font-size: 12px; color: #94a3b8;">Clasifica LEVE, MODERADO y URGENTE sin emitir diagnósticos médicos.</span>

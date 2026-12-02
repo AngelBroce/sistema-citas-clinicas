@@ -1,6 +1,38 @@
-# 🏥 Sistema Inteligente de Gestión de Citas Clínicas
+# 🏥 Sistema Inteligente de Gestión de Citas Clínicas (MedPulse)
 
-Proyecto en arquitectura monorepo para la gestión integral de citas médicas con validación en tiempo real, integración de Chatbot con Inteligencia Artificial 24/7 y sincronización con Google Calendar.
+Proyecto en arquitectura monorepo para la gestión integral de citas médicas con validación en tiempo real anti double-booking, integración oficial con WhatsApp IA (`+507 6598-2118`) y sincronización con Google Calendar, conectado a **Supabase (PostgreSQL 17 con RLS)** y desplegado en **Vercel**.
+
+---
+
+## 🌐 Despliegue en Producción (Vercel)
+
+- **Aplicación Web (Frontend Astro):** [https://medpulse-frontend-two.vercel.app](https://medpulse-frontend-two.vercel.app)
+- **API Backend (Node.js / Express):** [https://medpulse-backend-omega.vercel.app](https://medpulse-backend-omega.vercel.app)
+- **Estado de Salud de la API:** [https://medpulse-backend-omega.vercel.app/api/health](https://medpulse-backend-omega.vercel.app/api/health)
+- **Estado de Conexión a Supabase:** [https://medpulse-backend-omega.vercel.app/api/db/status](https://medpulse-backend-omega.vercel.app/api/db/status)
+
+---
+
+## 🧪 Guía de QA y Acceso del Equipo a Supabase
+
+### 1. Credenciales Permanentes de Prueba en Producción
+Contraseña compartida para todos los roles de prueba: **`MedPulse2026!`**
+
+| Rol | Correo | Portal asignado |
+| :--- | :--- | :--- |
+| `ADMINISTRADOR` | `admin@medpulse.clinic` | Panel de control global (`/citas`, `/dashboard`, `/usuarios`) |
+| `RECEPCIONISTA` | `recepcion@medpulse.clinic` | Mesa de recepción (`/secretaria`, `/secretaria/reservar`) |
+| `MEDICO` | `dr.mendoza@gmail.com` | Portal médico (`/doctor/agenda`, `/doctor/horarios`) |
+| `MEDICO` | `dra.silva@gmail.com` | Portal médico (`/doctor/agenda`, `/doctor/horarios`) |
+| `PACIENTE` | `juan.perez@gmail.com` | Autogestión (`/paciente`, `/paciente/reservar`, `/paciente/perfil`) |
+| `PACIENTE` | `maria.gomez@gmail.com` | Autogestión (`/paciente`, `/paciente/reservar`, `/paciente/perfil`) |
+
+### 2. Cómo dar acceso QA a tus compañeros en Supabase (sin compartir tu cuenta personal)
+1. Inicia sesión en [Supabase Dashboard](https://supabase.com/dashboard) con la cuenta propietaria de la organización del proyecto `medpulse-clinic`.
+2. Ve a **Organization Settings → Team → Invite member** y agrega los correos de tus compañeros (**Angel** y **Elias**):
+   - **Rol `Read-only`** *(recomendado para QA)*: permite abrir el **Table Editor** y **SQL Editor** para verificar que las citas, pacientes, perfiles y bloqueos se guardan en tiempo real tras probar la web en Vercel, sin riesgo de borrar o alterar tablas.
+   - **Rol `Developer`**: solo si necesitan ejecutar SQL de pruebas o modificar esquemas/políticas.
+3. Cada compañero aceptará la invitación con su **propia cuenta de GitHub / correo** y podrá consultar tablas (`citas`, `usuarios`, `pacientes`, `bloqueos_agenda_medicos`) directamente desde Supabase, o verificar cambios al instante recargando la web o consultando `https://medpulse-backend-omega.vercel.app/api/db/status`.
 
 ---
 

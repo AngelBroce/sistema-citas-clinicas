@@ -294,6 +294,8 @@ const consultorios = data.consultorios;
   .dash-hero-badge {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
+    max-width: 100%;
     gap: 8px;
     background: rgba(6, 182, 212, 0.12);
     border: 1px solid rgba(6, 182, 212, 0.3);
@@ -410,7 +412,7 @@ const consultorios = data.consultorios;
   /* KPI Grid */
   .dash-kpi-grid {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 18px;
   }
 
@@ -498,6 +500,8 @@ const consultorios = data.consultorios;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .chart-header {
@@ -544,7 +548,13 @@ const consultorios = data.consultorios;
     padding: 20px 16px 12px 16px;
     margin-bottom: 14px;
     position: relative;
-    overflow: hidden;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+
+  .hourly-grid {
+    min-width: 460px;
   }
 
   .v-chart-grid {
@@ -819,7 +829,7 @@ const consultorios = data.consultorios;
   /* Responsive Design */
   @media (max-width: 1080px) {
     .dash-kpi-grid {
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
@@ -827,14 +837,19 @@ const consultorios = data.consultorios;
     .dash-hero {
       flex-direction: column;
       align-items: flex-start;
+      padding: 18px 16px;
     }
     .dash-hero-actions {
+      min-width: 0;
       width: 100%;
       flex-direction: row;
       flex-wrap: wrap;
     }
+    .chart-panel {
+      padding: 16px;
+    }
     .dash-kpi-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

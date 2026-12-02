@@ -7,7 +7,7 @@ import data from '../../data/seeds.json';
   <div class="grid two">
     <section class="card" style="position: relative; overflow: hidden;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
-        <span class="badge" style="font-weight: 600;">1. Médico y Fecha · 2. Asignación Automática · 3. Confirmación</span>
+        <span class="badge" style="font-weight: 600; white-space: normal; text-align: left; max-width: 100%;">1. Médico y Fecha · 2. Asignación Automática · 3. Confirmación</span>
         <span class="badge green" id="booking-mode-indicator">👤 Portal del Paciente</span>
       </div>
 
@@ -47,7 +47,7 @@ import data from '../../data/seeds.json';
           </div>
 
           <div id="cedula-fields-container" style="display: none; padding-top: 10px; border-top: 1px solid #1f2937;">
-            <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 10px; margin-bottom: 10px;">
+            <div class="form-grid" style="gap: 10px; margin-bottom: 10px;">
               <label style="margin: 0; font-size: 12px;">
                 Tipo de Identificación
                 <select id="booking-doc-tipo" style="height: 40px; font-size: 12px; width: 100%;">
@@ -93,7 +93,7 @@ import data from '../../data/seeds.json';
             </div>
 
             <!-- Tomo y Asiento (Solo números, 4 a 5 dígitos) -->
-            <div id="booking-box-tomo-asiento" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+            <div id="booking-box-tomo-asiento" class="form-grid" style="gap: 10px; margin-bottom: 10px;">
               <label style="margin: 0; font-size: 12px;">
                 Tomo (4-5 números) *
                 <input type="text" id="booking-input-tomo" placeholder="ej. 1234" maxlength="5" minlength="4" inputmode="numeric" style="height: 40px; font-family: monospace; font-size: 13px; width: 100%;" />
@@ -139,7 +139,7 @@ import data from '../../data/seeds.json';
         <input type="hidden" name="paciente_id" id="patient-id-input" value={data.pacientes[0].id} />
         <input type="hidden" name="reservado_por" id="reservado-por-input" value="PACIENTE" />
 
-        <div class="form-grid" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start;">
+        <div class="form-grid">
           <label>
             Especialidad médica
             <select name="especialidad_id" id="specialty" required style="height: 44px;">
@@ -178,7 +178,7 @@ import data from '../../data/seeds.json';
           
           <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
             <div>
-              <div style="display: flex; align-items: center; gap: 8px;">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span style="font-size: 18px;">⚡</span>
                 <strong style="color: #f8fafc; font-size: 15px;">Asignación Inteligente de Horario</strong>
                 <span class="badge green" style="font-size: 10px; padding: 2px 8px;">Sin colisiones</span>
@@ -190,7 +190,7 @@ import data from '../../data/seeds.json';
           </div>
 
           <div style="margin-top: 12px; padding: 10px 14px; border-radius: 8px; background: #090e17; border: 1px solid #263342; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-            <div style="display: flex; align-items: center; gap: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               <span style="color: #10b981; font-size: 18px;">⏱️</span>
               <span style="font-size: 13px; color: #94a3b8;">Horario Asignado:</span>
               <strong id="assigned-slot-display" style="font-size: 16px; color: #10b981; letter-spacing: 0.5px;">Calculando turno...</strong>
@@ -198,7 +198,7 @@ import data from '../../data/seeds.json';
             <span class="badge blue" id="assigned-room-badge" style="font-size: 11px;">Consultorio</span>
           </div>
 
-          <div style="margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: #64748b;">
+          <div style="margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: #64748b; flex-wrap: wrap;">
             <span style="width: 6px; height: 6px; border-radius: 50%; background: #10b981; display: inline-block;"></span>
             <span>Cero solapamiento físico garantizado con PostgreSQL GiST</span>
             <span>·</span>

@@ -243,12 +243,12 @@ const defaultPaciente = data.pacientes[0];
             </div>
 
             <!-- Entrada personalizada -->
-            <div style="display: flex; gap: 8px;">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <input
                 type="text"
                 id="custom-allergy-input"
                 placeholder="Escribe otra alergia o medicamento específico..."
-                style="height: 40px; font-size: 13px; flex: 1;"
+                style="height: 40px; font-size: 13px; flex: 1; min-width: 0;"
               />
               <button
                 type="button"
@@ -291,13 +291,17 @@ const defaultPaciente = data.pacientes[0];
 <style>
   .profile-balanced-grid {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
+  }
+
+  .profile-balanced-grid > * {
+    min-width: 0;
   }
 
   @media(max-width: 768px) {
     .profile-balanced-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 

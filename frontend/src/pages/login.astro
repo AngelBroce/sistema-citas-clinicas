@@ -127,7 +127,7 @@ import "../styles/global.css";
 
       .form-row {
         display: grid;
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 14px;
         margin-bottom: 14px;
         align-items: start;
@@ -135,10 +135,22 @@ import "../styles/global.css";
 
       .form-row-4 {
         display: grid;
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
         margin-bottom: 14px;
         align-items: start;
+      }
+
+      .quick-role-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .quick-role-btn {
+        min-width: 0;
+        max-width: 100%;
+        overflow-wrap: anywhere;
       }
 
       label {
@@ -300,6 +312,12 @@ import "../styles/global.css";
           gap: 6px;
         }
       }
+
+      @media (max-width: 480px) {
+        .quick-role-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
     </style>
   </head>
   <body>
@@ -412,7 +430,7 @@ import "../styles/global.css";
               <p style="margin: 0 0 10px 0; font-size: 11px; color: #64748b; text-align: center;">
                 Contraseña compartida: <code style="color: #34d399; font-weight: 700;">MedPulse2026!</code>
               </p>
-              <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;">
+              <div class="quick-role-grid">
                 <button type="button" class="quick-role-btn" data-email="admin@medpulse.clinic" style="padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(139, 92, 246, 0.45); background: rgba(139, 92, 246, 0.14); color: #ddd6fe; font-size: 12px; font-weight: 700; cursor: pointer;">
                   🛡️ Admin<br/><small style="font-weight:400;opacity:0.85;">admin@medpulse.clinic</small>
                 </button>

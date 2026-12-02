@@ -351,12 +351,17 @@ p {
 /* Grillas */
 .grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
 }
 
 .two {
-  grid-template-columns: 2fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+
+.grid > *, .two > *, .form-grid > *, .card, main, main > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Tarjetas y Paneles (No glare) */
@@ -539,7 +544,10 @@ p {
 
 /* Tablas */
 .table-wrap {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 table {
@@ -1437,7 +1445,15 @@ body.menu-open .mobile-backdrop {
   }
 
   h1 { font-size: 22px; }
-  .grid, .two, .form-grid { grid-template-columns: 1fr !important; }
+  .grid, .two, .form-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .badge {
+    max-width: 100%;
+    white-space: normal !important;
+    text-align: left;
+  }
+  .table-wrap .badge {
+    white-space: nowrap !important;
+  }
   .identity small { display: none; }
   
   /* Ajustes móviles para el calendario clínico */
