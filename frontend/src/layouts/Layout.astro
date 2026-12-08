@@ -236,6 +236,7 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
     function ejecutarDeslogueo() {
       if (confirm('¿Deseas cerrar tu sesión activa en MedPulse?')) {
         localStorage.removeItem('medpulse_session');
+        sessionStorage.removeItem('medpulse_last_route');
         const toast = document.getElementById('toast');
         if (toast) {
           toast.textContent = 'Sesión cerrada. Redirigiendo a inicio de sesión...';
@@ -249,12 +250,25 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
 
     document.getElementById('btn-header-logout')?.addEventListener('click', ejecutarDeslogueo);
 
+    function isPathAllowedForRole(rol: string, path: string): boolean {
+      const isPatientPath = path === '/paciente' || path.startsWith('/paciente/');
+      const isDoctorPath = path === '/doctor' || path.startsWith('/doctor/');
+      const isSecretariaPath = path === '/secretaria' || path.startsWith('/secretaria/');
+      return (
+        (rol === 'PACIENTE' && isPatientPath) ||
+        (rol === 'MEDICO' && isDoctorPath) ||
+        (rol === 'RECEPCIONISTA' && isSecretariaPath) ||
+        (rol === 'ADMINISTRADOR' && !isPatientPath && !isDoctorPath && !isSecretariaPath)
+      );
+    }
+
     // Guarda estricta de autenticación y aislamiento de portales por rol
     const session = getSession();
     const curPath = window.location.pathname.replace(/\/$/, '') || '/';
 
     if (!session) {
       localStorage.removeItem('medpulse_session');
+      sessionStorage.removeItem('medpulse_last_route');
       window.location.replace('/login');
     } else {
       const rol = session.usuario.rol;
@@ -265,16 +279,12 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
         PACIENTE: '/paciente'
       };
 
-      const isPatientPath = curPath === '/paciente' || curPath.startsWith('/paciente/');
-      const isDoctorPath = curPath === '/doctor' || curPath.startsWith('/doctor/');
-      const isSecretariaPath = curPath === '/secretaria' || curPath.startsWith('/secretaria/');
-      const isAllowed =
-        (rol === 'PACIENTE' && isPatientPath) ||
-        (rol === 'MEDICO' && isDoctorPath) ||
-        (rol === 'RECEPCIONISTA' && isSecretariaPath) ||
-        (rol === 'ADMINISTRADOR' && !isPatientPath && !isDoctorPath && !isSecretariaPath);
+      const lastRoute = sessionStorage.getItem('medpulse_last_route') || '';
+      const lastPath = lastRoute.split('?')[0].replace(/\/$/, '') || '/';
 
-      if (!isAllowed) {
+      if (curPath === '/' && lastPath !== '/' && lastPath !== '/login' && isPathAllowedForRole(rol, lastPath)) {
+        window.location.replace(lastRoute);
+      } else if (!isPathAllowedForRole(rol, curPath)) {
         window.location.replace(homeByRole[rol] || '/login');
       } else {
         const nameEl = document.querySelector('header .identity strong');
@@ -299,6 +309,20 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
         }
         if (roleEl) {
           roleEl.textContent = session.usuario.detalleRol || session.usuario.email;
+        }
+
+        if (curPath !== '/') {
+          sessionStorage.setItem('medpulse_last_route', curPath + window.location.search);
+          const maskUrl = () => {
+            if (window.location.pathname !== '/' || window.location.search || window.location.hash) {
+              window.history.replaceState(null, '', '/');
+            }
+          };
+          if (document.readyState === 'complete') {
+            setTimeout(maskUrl, 0);
+          } else {
+            window.addEventListener('load', maskUrl, { once: true });
+          }
         }
       }
     }

@@ -875,6 +875,17 @@ import "../styles/global.css";
       if (urlParams.get("tab") === "register") {
         switchTab("register");
       }
+      sessionStorage.removeItem("medpulse_last_route");
+      const maskLoginUrl = () => {
+        if (window.location.pathname !== "/" || window.location.search || window.location.hash) {
+          window.history.replaceState(null, "", "/");
+        }
+      };
+      if (document.readyState === "complete") {
+        setTimeout(maskLoginUrl, 0);
+      } else {
+        window.addEventListener("load", maskLoginUrl, { once: true });
+      }
 
       function showAlert(msg: string, type: "success" | "error") {
         if (!alertBox) return;

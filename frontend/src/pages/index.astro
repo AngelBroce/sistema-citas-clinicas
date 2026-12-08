@@ -177,6 +177,7 @@ import data from '../data/seeds.json';
   document.getElementById('btn-index-logout')?.addEventListener('click', () => {
     if (confirm('¿Deseas cerrar la sesión activa?')) {
       localStorage.removeItem('medpulse_session');
+      sessionStorage.removeItem('medpulse_last_route');
       window.location.href = '/login';
     }
   });
