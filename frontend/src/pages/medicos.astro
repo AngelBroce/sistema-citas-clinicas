@@ -2,20 +2,12 @@
 import Layout from '../layouts/Layout.astro';
 import data from '../data/seeds.json';
 
-// Enriquecer datos de médicos con sus especialidades y consultorios habituales
 const doctorsList = data.medicos.map(doc => {
   const rels = data.medicos_especialidades.filter(r => r.medico_id === doc.id);
   const principalRel = rels.find(r => r.es_principal) || rels[0];
   const espPrincipal = principalRel ? data.especialidades.find(e => e.id === principalRel.especialidad_id) : null;
-  const espsSecundarias = rels.filter(r => !r.es_principal).map(r => data.especialidades.find(e => e.id === r.especialidad_id)).filter(Boolean);
-  
-  // Consultorio sugerido según su especialidad
-  const consultorio = data.consultorios.find(c => {
-    if (espPrincipal?.id === 2) return c.id === 3; // Cardiología -> Cons 201
-    if (espPrincipal?.id === 3) return c.id === 2; // Pediatría -> Cons 102
-    return c.id === 1; // General -> Cons 101
-  }) || data.consultorios[0];
-
+  const horarioDoc = data.horarios_medicos.find(h => h.medico_id === doc.id);
+  const consultorio = data.consultorios.find(c => c.id === horarioDoc?.consultorio_id) || data.consultorios[0];
   const initials = `${doc.nombres[0]}${doc.apellidos[0]}`;
 
   return {
@@ -23,15 +15,14 @@ const doctorsList = data.medicos.map(doc => {
     iniciales: initials,
     especialidadPrincipal: espPrincipal ? espPrincipal.nombre : 'Medicina General',
     especialidadPrincipalId: espPrincipal ? espPrincipal.id : 1,
-    especialidadesSecundarias: espsSecundarias.map(e => e?.nombre || ''),
+    consultorioId: consultorio?.id || 1,
     consultorioNombre: consultorio.nombre,
-    consultorioPiso: consultorio.piso,
-    sede: consultorio.sede
+    consultorioPiso: consultorio.piso
   };
 });
 
 const totalMedicos = doctorsList.length;
-const totalEspecialidades = data.especialidades.length;
+const totalEspecialidades = data.especialidades.filter(e => e.esta_activa !== false).length;
 const totalConsultorios = data.consultorios.length;
 ---
 
@@ -43,18 +34,18 @@ const totalConsultorios = data.consultorios.length;
         <span class="live-pulse-dot"></span>
         <span style="font-weight: 700; color: #6ee7b7; letter-spacing: 0.5px;">CUADRO MÉDICO Y FACULTATIVOS</span>
         <span class="separator" style="color: #475569;">·</span>
-        <span class="verified-tag" style="color: #38bdf8; font-weight: 600;">✓ Staff Activo Sede Central</span>
+        <span class="verified-tag" style="color: #38bdf8; font-weight: 600;">✓ Sincronizado con Supabase</span>
       </div>
-      
+
       <h2 style="font-size: 26px; margin: 10px 0 8px 0; color: #ffffff;">Personal Médico y Especialistas 🩺</h2>
       <p style="margin: 0 0 16px 0; color: #cbd5e1; max-width: 720px; font-size: 14px; line-height: 1.6;">
-        Supervisa y administra el equipo de especialistas de MedPulse. Consulta sus especialidades acreditadas, consultorios asignados, números de colegiatura (CMP) y agenda de atenciones clínicas.
+        Supervisa y administra el equipo de especialistas de MedPulse. Al registrar un médico en una especialidad inactiva, puedes habilitarla directamente para citas.
       </p>
 
       <div class="patient-quick-tags">
-        <span class="tag-chip"><strong>Médicos Activos:</strong> {totalMedicos} facultativos</span>
-        <span class="tag-chip"><strong>Especialidades:</strong> {totalEspecialidades} ramas clínicas</span>
-        <span class="tag-chip"><strong>Consultorios:</strong> {totalConsultorios} habilitados</span>
+        <span class="tag-chip" id="kpi-medicos-chip"><strong>Médicos Activos:</strong> {totalMedicos} facultativos</span>
+        <span class="tag-chip" id="kpi-esps-chip"><strong>Especialidades Activas:</strong> {totalEspecialidades} ramas clínicas</span>
+        <span class="tag-chip" id="kpi-rooms-chip"><strong>Consultorios:</strong> {totalConsultorios} habilitados</span>
         <span class="tag-chip"><strong>Exclusión Física:</strong> Activa</span>
       </div>
     </div>
@@ -71,7 +62,6 @@ const totalConsultorios = data.consultorios.length;
 
   <!-- Métricas Bento de Personal Médico -->
   <div class="patient-bento-grid animate-slide-up delay-1" style="margin-bottom: 24px;">
-    <!-- Metric 1: Especialistas -->
     <div class="card bento-card card-accent-green">
       <div class="bento-header">
         <span class="bento-icon">🩺</span>
@@ -79,7 +69,7 @@ const totalConsultorios = data.consultorios.length;
       </div>
       <div class="bento-body">
         <span class="bento-label">CUERPO MÉDICO</span>
-        <strong class="bento-value">{totalMedicos} Especialistas</strong>
+        <strong class="bento-value" id="bento-medicos-count">{totalMedicos} Especialistas</strong>
         <p class="bento-subtext">Profesionales activos en agenda web y atención presencial.</p>
       </div>
       <div class="bento-footer">
@@ -87,31 +77,29 @@ const totalConsultorios = data.consultorios.length;
       </div>
     </div>
 
-    <!-- Metric 2: Especialidades -->
     <div class="card bento-card card-accent-cyan">
       <div class="bento-header">
         <span class="bento-icon">⚕️</span>
-        <span class="badge" style="background: rgba(6, 182, 212, 0.2); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.45);">{totalEspecialidades} Ramas</span>
+        <span class="badge" id="bento-esps-badge" style="background: rgba(6, 182, 212, 0.2); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.45);">{totalEspecialidades} Activas</span>
       </div>
       <div class="bento-body">
         <span class="bento-label">ESPECIALIDADES CUBIERTAS</span>
-        <strong class="bento-value">Cardiología · Pediatría</strong>
-        <p class="bento-subtext">Medicina General, Traumatología y Ginecología en catálogo.</p>
+        <strong class="bento-value" id="bento-esps-names">Cardiología · Pediatría</strong>
+        <p class="bento-subtext">Solo las especialidades con médico activo se muestran en reservas.</p>
       </div>
       <div class="bento-footer">
         <a href="/especialidades" class="bento-link" style="color: #38bdf8;">Ver catálogo clínico →</a>
       </div>
     </div>
 
-    <!-- Metric 3: Consultorios -->
     <div class="card bento-card card-accent-purple">
       <div class="bento-header">
         <span class="bento-icon">🏥</span>
-        <span class="badge" style="background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.45);">5 Ambientes</span>
+        <span class="badge" id="bento-rooms-badge" style="background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.45);">{totalConsultorios} Ambientes</span>
       </div>
       <div class="bento-body">
         <span class="bento-label">CONSULTORIOS OPERATIVOS</span>
-        <strong class="bento-value">{totalConsultorios} Consultorios</strong>
+        <strong class="bento-value" id="bento-rooms-count">{totalConsultorios} Consultorios</strong>
         <p class="bento-subtext">Pisos 1, 2 y 3 equipados para consultas y procedimientos.</p>
       </div>
       <div class="bento-footer">
@@ -119,7 +107,6 @@ const totalConsultorios = data.consultorios.length;
       </div>
     </div>
 
-    <!-- Metric 4: Anti-Colisión -->
     <div class="card bento-card card-accent-amber">
       <div class="bento-header">
         <span class="bento-icon">⚡</span>
@@ -147,11 +134,8 @@ const totalConsultorios = data.consultorios.length;
         style="max-width: 440px;"
       />
 
-      <div class="doctor-filter-tabs">
+      <div class="doctor-filter-tabs" id="doctor-filter-tabs">
         <button type="button" class="doctor-tab active" data-filter="ALL">Todos los Médicos</button>
-        <button type="button" class="doctor-tab" data-filter="Cardiología">Cardiología</button>
-        <button type="button" class="doctor-tab" data-filter="Pediatría">Pediatría</button>
-        <button type="button" class="doctor-tab" data-filter="Medicina General">Medicina General</button>
       </div>
     </div>
   </section>
@@ -159,8 +143,8 @@ const totalConsultorios = data.consultorios.length;
   <!-- Grilla de Tarjetas de Médicos -->
   <div class="doctors-grid animate-slide-up delay-2" id="doctors-container">
     {doctorsList.map(doc => (
-      <article 
-        class="card doctor-card" 
+      <article
+        class="card doctor-card"
         data-specialty={doc.especialidadPrincipal}
         data-search={`${doc.nombres} ${doc.apellidos} ${doc.numero_colegiatura} ${doc.especialidadPrincipal} ${doc.consultorioNombre} ${doc.telefono}`.toLowerCase()}
       >
@@ -172,11 +156,10 @@ const totalConsultorios = data.consultorios.length;
             </div>
             <div>
               <h3 style="margin: 0; font-size: 17px; color: #ffffff;">Dr(a). {doc.nombres} {doc.apellidos}</h3>
-              <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
+              <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap;">
                 <span class="badge" style="background: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); font-family: monospace; font-size: 11px;">
                   {doc.numero_colegiatura}
                 </span>
-                <span style="color: #64748b; font-size: 11px;">·</span>
                 <span class="badge green" style="font-size: 11px;">
                   {doc.especialidadPrincipal}
                 </span>
@@ -184,18 +167,10 @@ const totalConsultorios = data.consultorios.length;
             </div>
           </div>
 
-          <button 
-            type="button" 
+          <button
+            type="button"
             class="button secondary btn-edit-doctor"
             data-doctor-id={doc.id}
-            data-doctor-name={`${doc.nombres} ${doc.apellidos}`}
-            data-doctor-nombres={doc.nombres}
-            data-doctor-apellidos={doc.apellidos}
-            data-doctor-cmp={doc.numero_colegiatura}
-            data-doctor-esp={doc.especialidadPrincipal}
-            data-doctor-consultorio={doc.consultorioNombre}
-            data-doctor-phone={doc.telefono}
-            data-doctor-fee={doc.tarifa_consulta}
             style="padding: 5px 12px; font-size: 12px;"
           >
             ✏️ Editar
@@ -221,8 +196,8 @@ const totalConsultorios = data.consultorios.length;
           </div>
           <div class="meta-item">
             <span class="meta-label">DISPONIBILIDAD</span>
-            <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); font-size: 11px;">
-              ● Turno Mañana / Tarde
+            <span class="badge green" style="font-size: 11px;">
+              ● Activo
             </span>
           </div>
         </div>
@@ -244,71 +219,93 @@ const totalConsultorios = data.consultorios.length;
   <div id="doctor-modal-overlay" class="ticket-modal-overlay" style="display: none;">
     <div class="ticket-modal-card">
       <div class="ticket-modal-header">
-        <div style="display: flex; align-items: center; gap: 8px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
           <span style="font-size: 20px;">🩺</span>
           <div>
             <strong id="doctor-modal-title" style="color: #ffffff; font-size: 15px;">Editar Ficha del Especialista</strong>
-            <small style="display: block; color: #10b981; font-weight: 600;">Staff Clínico MedPulse</small>
+            <small style="display: block; color: #10b981; font-weight: 600;">Staff Clínico MedPulse · Supabase</small>
           </div>
         </div>
-        <button type="button" id="btn-close-doctor-modal" class="ticket-close-btn">&times;</button>
+        <button type="button" id="btn-close-doctor-modal" class="ticket-close-btn" aria-label="Cerrar modal">&times;</button>
       </div>
 
       <form id="doctor-modal-form">
-        <div class="ticket-modal-body form-grid" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start;">
+        <div class="ticket-modal-body form-grid">
           <input type="hidden" id="modal-doc-id" />
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
             NOMBRES
-            <input type="text" id="modal-doc-nombres" required style="width: 100%;" />
+            <input type="text" id="modal-doc-nombres" required />
           </label>
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
             APELLIDOS
-            <input type="text" id="modal-doc-apellidos" required style="width: 100%;" />
+            <input type="text" id="modal-doc-apellidos" required />
           </label>
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
             COLEGIATURA (CMP / REGISTRO)
-            <input type="text" id="modal-doc-cmp" required placeholder="CMP-XXXXX" style="width: 100%;" />
+            <input type="text" id="modal-doc-cmp" required placeholder="CMP-XXXXX" />
           </label>
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
             ESPECIALIDAD PRINCIPAL
-            <select id="modal-doc-especialidad" style="width: 100%;">
+            <select id="modal-doc-especialidad" required>
               {data.especialidades.map(e => (
-                <option value={e.nombre}>{e.nombre}</option>
+                <option value={e.id}>{e.nombre}</option>
               ))}
             </select>
           </label>
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
             CONSULTORIO ASIGNADO
-            <select id="modal-doc-consultorio" style="width: 100%;">
+            <select id="modal-doc-consultorio" required>
               {data.consultorios.map(c => (
-                <option value={c.nombre}>{c.nombre} ({c.piso})</option>
+                <option value={c.id}>{c.nombre} ({c.piso})</option>
               ))}
             </select>
           </label>
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
             TELÉFONO DE CONTACTO
-            <input type="tel" id="modal-doc-phone" placeholder="+507 6000-0000" style="width: 100%;" />
+            <input type="tel" id="modal-doc-phone" placeholder="+507 6000-0000" />
           </label>
 
-          <div style="grid-column: span 2;">
+          <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
+            TARIFA DE CONSULTA (USD $)
+            <input type="number" id="modal-doc-fee" min="20" max="500" step="5" value="100" required />
+          </label>
+
+          <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
+            ESTADO OPERATIVO
+            <select id="modal-doc-activo">
+              <option value="true">Activo en agenda</option>
+              <option value="false">Inactivo / Suspendido</option>
+            </select>
+          </label>
+
+          <div id="modal-doc-email-wrap" style="grid-column: 1 / -1;">
             <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
-              TARIFA DE CONSULTA (USD $)
-              <input type="number" id="modal-doc-fee" min="20" max="500" step="5" value="120" style="width: 100%;" />
+              CORREO DE ACCESO PORTAL MÉDICO (OPCIONAL · CLAVE INICIAL MEDPULSE2026!)
+              <input type="email" id="modal-doc-email" placeholder="dr.apellido@medpulse.clinic (si lo dejas vacío se genera automáticamente)" />
             </label>
           </div>
+
+          <div style="grid-column: 1 / -1;">
+            <label style="flex-direction: row; align-items: center; gap: 10px; font-size: 12px; color: #cbd5e1; cursor: pointer;">
+              <input type="checkbox" id="modal-doc-activar-esp" checked style="width: 18px; height: 18px;" />
+              <span>Activar automáticamente su especialidad principal si estaba inactiva</span>
+            </label>
+          </div>
+
+          <div id="doctor-modal-error" style="display: none; grid-column: 1 / -1; padding: 10px 12px; border-radius: 8px; background: rgba(239, 68, 68, 0.14); border: 1px solid #ef4444; color: #fca5a5; font-size: 12px;"></div>
         </div>
 
         <div class="ticket-modal-footer">
           <button type="button" id="btn-cancel-doctor-modal" class="button secondary">
             Cancelar
           </button>
-          <button type="submit" class="button primary-glow">
+          <button type="submit" id="btn-submit-doctor-modal" class="button primary-glow">
             ✓ Guardar especialista
           </button>
         </div>
@@ -350,14 +347,8 @@ const totalConsultorios = data.consultorios.length;
 
   .doctors-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
     gap: 20px;
-  }
-
-  @media (max-width: 640px) {
-    .doctors-grid {
-      grid-template-columns: 1fr;
-    }
   }
 
   .doctor-card {
@@ -381,12 +372,15 @@ const totalConsultorios = data.consultorios.length;
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
   }
 
   .doctor-avatar {
     position: relative;
     width: 48px;
     height: 48px;
+    flex-shrink: 0;
     background: linear-gradient(135deg, #059669, #0284c7);
     border-radius: 12px;
     display: flex;
@@ -415,15 +409,22 @@ const totalConsultorios = data.consultorios.length;
     border-radius: 10px;
     padding: 12px 14px;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
     margin-bottom: 18px;
+  }
+
+  @media (max-width: 520px) {
+    .doctor-card-meta {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   .meta-item {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    min-width: 0;
   }
 
   .meta-label {
@@ -444,10 +445,12 @@ const totalConsultorios = data.consultorios.length;
 </style>
 
 <script>
+  import { apiUrl, escapeHtml, getAuthHeaders } from '../data/api';
+
   function initDoctorsDirectory() {
     const searchInput = document.getElementById('search-doctors-input') as HTMLInputElement | null;
-    const filterTabs = document.querySelectorAll('.doctor-tab');
-    const doctorCards = document.querySelectorAll('.doctor-card');
+    const tabsContainer = document.getElementById('doctor-filter-tabs');
+    const gridContainer = document.getElementById('doctors-container');
     const emptyNotice = document.getElementById('doctors-empty');
 
     const modal = document.getElementById('doctor-modal-overlay');
@@ -456,6 +459,8 @@ const totalConsultorios = data.consultorios.length;
     const btnCancelModal = document.getElementById('btn-cancel-doctor-modal');
     const modalForm = document.getElementById('doctor-modal-form') as HTMLFormElement | null;
     const modalTitle = document.getElementById('doctor-modal-title');
+    const modalError = document.getElementById('doctor-modal-error');
+    const submitBtn = document.getElementById('btn-submit-doctor-modal') as HTMLButtonElement | null;
 
     const inputId = document.getElementById('modal-doc-id') as HTMLInputElement | null;
     const inputNombres = document.getElementById('modal-doc-nombres') as HTMLInputElement | null;
@@ -465,18 +470,44 @@ const totalConsultorios = data.consultorios.length;
     const inputConsultorio = document.getElementById('modal-doc-consultorio') as HTMLSelectElement | null;
     const inputPhone = document.getElementById('modal-doc-phone') as HTMLInputElement | null;
     const inputFee = document.getElementById('modal-doc-fee') as HTMLInputElement | null;
+    const inputActivo = document.getElementById('modal-doc-activo') as HTMLSelectElement | null;
+    const inputEmailWrap = document.getElementById('modal-doc-email-wrap');
+    const inputEmail = document.getElementById('modal-doc-email') as HTMLInputElement | null;
+    const inputActivarEsp = document.getElementById('modal-doc-activar-esp') as HTMLInputElement | null;
 
     let currentFilter = 'ALL';
+    let catalogData: any = {
+      medicos: [],
+      especialidades: [],
+      medicos_especialidades: [],
+      consultorios: [],
+      horarios_medicos: []
+    };
+
+    function showToast(msg: string, isError = false) {
+      const toast = document.getElementById('toast');
+      if (!toast) return;
+      toast.textContent = msg;
+      toast.style.background = isError ? '#7f1d1d' : '';
+      toast.style.color = isError ? '#fecaca' : '';
+      toast.style.display = 'block';
+      setTimeout(() => {
+        toast.style.display = 'none';
+        toast.style.background = '';
+        toast.style.color = '';
+      }, 3800);
+    }
 
     function filterCards() {
+      if (!gridContainer) return;
       const query = (searchInput?.value || '').toLowerCase().trim();
+      const cards = gridContainer.querySelectorAll('.doctor-card');
       let visibleCount = 0;
 
-      doctorCards.forEach(card => {
+      cards.forEach(card => {
         const el = card as HTMLElement;
         const specialty = el.dataset.specialty || '';
         const searchTarget = el.dataset.search || '';
-
         const matchesSpecialty = currentFilter === 'ALL' || specialty.toLowerCase() === currentFilter.toLowerCase();
         const matchesQuery = !query || searchTarget.includes(query);
 
@@ -495,70 +526,256 @@ const totalConsultorios = data.consultorios.length;
 
     searchInput?.addEventListener('input', filterCards);
 
-    filterTabs.forEach(tab => {
-      tab.addEventListener('click', () => {
-        filterTabs.forEach(t => t.classList.remove('active'));
-        tab.classList.add('active');
-        currentFilter = (tab as HTMLElement).dataset.filter || 'ALL';
+    function openEditModal(docId: string) {
+      if (!modal) return;
+      if (modalError) modalError.style.display = 'none';
+      const doc = (catalogData.medicos || []).find((m: any) => m.id === docId);
+      if (!doc) return;
+      const rel = (catalogData.medicos_especialidades || []).find((r: any) => r.medico_id === doc.id && r.es_principal)
+        || (catalogData.medicos_especialidades || []).find((r: any) => r.medico_id === doc.id);
+      const horario = (catalogData.horarios_medicos || []).find((h: any) => h.medico_id === doc.id);
+
+      if (modalTitle) modalTitle.textContent = `Editar: Dr(a). ${doc.nombres} ${doc.apellidos}`;
+      if (inputId) inputId.value = doc.id;
+      if (inputNombres) inputNombres.value = doc.nombres || '';
+      if (inputApellidos) inputApellidos.value = doc.apellidos || '';
+      if (inputCmp) inputCmp.value = doc.numero_colegiatura || '';
+      if (inputEsp && rel) inputEsp.value = String(rel.especialidad_id);
+      if (inputConsultorio && horario?.consultorio_id) inputConsultorio.value = String(horario.consultorio_id);
+      if (inputPhone) inputPhone.value = doc.telefono || '';
+      if (inputFee) inputFee.value = String(Number(doc.tarifa_consulta || 100));
+      if (inputActivo) inputActivo.value = doc.esta_activo === false ? 'false' : 'true';
+      if (inputEmailWrap) inputEmailWrap.style.display = 'none';
+      modal.style.display = 'flex';
+    }
+
+    function renderAllFromCatalog() {
+      const medicos = catalogData.medicos || [];
+      const especialidades = catalogData.especialidades || [];
+      const rels = catalogData.medicos_especialidades || [];
+      const consultorios = catalogData.consultorios || [];
+      const horarios = catalogData.horarios_medicos || [];
+
+      const activos = medicos.filter((m: any) => m.esta_activo !== false);
+      const espsActivas = especialidades.filter((e: any) => e.esta_activa);
+
+      const chipMed = document.getElementById('kpi-medicos-chip');
+      const chipEsp = document.getElementById('kpi-esps-chip');
+      const chipRoom = document.getElementById('kpi-rooms-chip');
+      const bentoMed = document.getElementById('bento-medicos-count');
+      const bentoEspBadge = document.getElementById('bento-esps-badge');
+      const bentoEspNames = document.getElementById('bento-esps-names');
+      const bentoRoomsBadge = document.getElementById('bento-rooms-badge');
+      const bentoRoomsCount = document.getElementById('bento-rooms-count');
+
+      if (chipMed) chipMed.innerHTML = `<strong>Médicos Activos:</strong> ${activos.length} facultativos`;
+      if (chipEsp) chipEsp.innerHTML = `<strong>Especialidades Activas:</strong> ${espsActivas.length} ramas clínicas`;
+      if (chipRoom) chipRoom.innerHTML = `<strong>Consultorios:</strong> ${consultorios.length} habilitados`;
+      if (bentoMed) bentoMed.textContent = `${activos.length} Especialistas`;
+      if (bentoEspBadge) bentoEspBadge.textContent = `${espsActivas.length} Activas`;
+      if (bentoEspNames) bentoEspNames.textContent = espsActivas.slice(0, 2).map((e: any) => e.nombre).join(' · ') || 'Sin activas';
+      if (bentoRoomsBadge) bentoRoomsBadge.textContent = `${consultorios.length} Ambientes`;
+      if (bentoRoomsCount) bentoRoomsCount.textContent = `${consultorios.length} Consultorios`;
+
+      if (inputEsp) {
+        inputEsp.innerHTML = especialidades.map((e: any) =>
+          `<option value="${escapeHtml(e.id)}">${escapeHtml(e.nombre)}${e.esta_activa ? '' : ' (Inactiva — sin médico)'}</option>`
+        ).join('');
+      }
+      if (inputConsultorio) {
+        inputConsultorio.innerHTML = consultorios.map((c: any) =>
+          `<option value="${escapeHtml(c.id)}">${escapeHtml(c.nombre)} (${escapeHtml(c.piso)})</option>`
+        ).join('');
+      }
+
+      if (tabsContainer) {
+        const espTabs = Array.from(new Set(medicos.map((m: any) => {
+          const r = rels.find((x: any) => x.medico_id === m.id && x.es_principal) || rels.find((x: any) => x.medico_id === m.id);
+          return especialidades.find((e: any) => Number(e.id) === Number(r?.especialidad_id))?.nombre || '';
+        }).filter(Boolean)));
+        tabsContainer.innerHTML = [
+          `<button type="button" class="doctor-tab ${currentFilter === 'ALL' ? 'active' : ''}" data-filter="ALL">Todos los Médicos</button>`,
+          ...espTabs.map((n: any) => `<button type="button" class="doctor-tab ${currentFilter === n ? 'active' : ''}" data-filter="${escapeHtml(n)}">${escapeHtml(n)}</button>`)
+        ].join('');
+
+        tabsContainer.querySelectorAll('.doctor-tab').forEach(tab => {
+          tab.addEventListener('click', () => {
+            tabsContainer.querySelectorAll('.doctor-tab').forEach(t => t.classList.remove('active'));
+            tab.classList.add('active');
+            currentFilter = (tab as HTMLElement).dataset.filter || 'ALL';
+            filterCards();
+          });
+        });
+      }
+
+      if (gridContainer) {
+        gridContainer.innerHTML = medicos.map((doc: any) => {
+          const rel = rels.find((r: any) => r.medico_id === doc.id && r.es_principal) || rels.find((r: any) => r.medico_id === doc.id);
+          const esp = especialidades.find((e: any) => Number(e.id) === Number(rel?.especialidad_id));
+          const horario = horarios.find((h: any) => h.medico_id === doc.id && h.esta_activo !== false);
+          const room = consultorios.find((c: any) => Number(c.id) === Number(horario?.consultorio_id)) || consultorios[0];
+          const espNombre = esp?.nombre || 'Sin especialidad';
+          const roomNombre = room ? `${room.nombre} (${room.piso})` : 'Consultorio Central';
+          const initials = `${String(doc.nombres || 'M')[0]}${String(doc.apellidos || 'P')[0]}`.toUpperCase();
+          const isAct = doc.esta_activo !== false;
+
+          return `
+            <article
+              class="card doctor-card"
+              data-specialty="${escapeHtml(espNombre)}"
+              data-search="${escapeHtml(`${doc.nombres} ${doc.apellidos} ${doc.numero_colegiatura} ${espNombre} ${roomNombre} ${doc.telefono || ''}`.toLowerCase())}"
+            >
+              <div class="doctor-card-header">
+                <div style="display: flex; gap: 14px; align-items: center;">
+                  <div class="doctor-avatar">
+                    <span>${escapeHtml(initials)}</span>
+                    <span class="doctor-status-dot" style="background: ${isAct ? '#10b981' : '#ef4444'};"></span>
+                  </div>
+                  <div>
+                    <h3 style="margin: 0; font-size: 17px; color: #ffffff;">Dr(a). ${escapeHtml(doc.nombres)} ${escapeHtml(doc.apellidos)}</h3>
+                    <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap;">
+                      <span class="badge" style="background: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); font-family: monospace; font-size: 11px;">
+                        ${escapeHtml(doc.numero_colegiatura)}
+                      </span>
+                      <span class="badge green" style="font-size: 11px;">${escapeHtml(espNombre)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <button type="button" class="button secondary btn-edit-doctor" data-doctor-id="${escapeHtml(doc.id)}" style="padding: 5px 12px; font-size: 12px;">
+                  ✏️ Editar
+                </button>
+              </div>
+
+              <p style="margin: 14px 0; color: #94a3b8; font-size: 13px; line-height: 1.5;">
+                ${escapeHtml(doc.biografia || 'Especialista clínico acreditado en MedPulse Panamá.')}
+              </p>
+
+              <div class="doctor-card-meta">
+                <div class="meta-item">
+                  <span class="meta-label">CONSULTORIO HABITUAL</span>
+                  <strong style="color: #cbd5e1; font-size: 13px;">📍 ${escapeHtml(roomNombre)}</strong>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">TARIFA DE ATENCIÓN</span>
+                  <strong style="color: #34d399; font-size: 13px;">USD $${escapeHtml(Number(doc.tarifa_consulta || 0).toFixed(2))}</strong>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">CONTACTO CLÍNICO</span>
+                  <span style="color: #cbd5e1; font-size: 13px;">📞 ${escapeHtml(doc.telefono || '—')}</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">DISPONIBILIDAD</span>
+                  <span class="badge ${isAct ? 'green' : 'red'}" style="font-size: 11px;">
+                    ${isAct ? '● Activo' : '● Inactivo'}
+                  </span>
+                </div>
+              </div>
+
+              <div class="doctor-card-footer">
+                <a href="/citas" class="button secondary" style="font-size: 12px; padding: 7px 14px; text-decoration: none;">
+                  📅 Ver citas del médico
+                </a>
+              </div>
+            </article>
+          `;
+        }).join('');
+
+        gridContainer.querySelectorAll('.btn-edit-doctor').forEach(btn => {
+          btn.addEventListener('click', () => openEditModal((btn as HTMLElement).dataset.doctorId || ''));
+        });
         filterCards();
-      });
-    });
+      }
+    }
 
-    const closeModal = () => {
-      if (modal) modal.style.display = 'none';
-    };
+    async function cargarCatalogosMedicos() {
+      try {
+        const resp = await fetch(apiUrl('/api/catalogos?incluirInactivos=1'), { headers: getAuthHeaders() });
+        const json = await resp.json();
+        if (resp.ok && json?.data) {
+          catalogData = json.data;
+          renderAllFromCatalog();
+        }
+      } catch {}
+    }
 
+    const closeModal = () => { if (modal) modal.style.display = 'none'; };
     btnCloseModal?.addEventListener('click', closeModal);
     btnCancelModal?.addEventListener('click', closeModal);
-    modal?.addEventListener('click', (e) => {
-      if (e.target === modal) closeModal();
-    });
+    modal?.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
 
-    // Abrir modal para nuevo médico
     btnNewDoctor?.addEventListener('click', () => {
       if (!modal) return;
+      if (modalError) modalError.style.display = 'none';
       if (modalTitle) modalTitle.textContent = 'Registrar Nuevo Especialista';
       if (inputId) inputId.value = '';
       if (inputNombres) inputNombres.value = '';
       if (inputApellidos) inputApellidos.value = '';
       if (inputCmp) inputCmp.value = '';
-      if (inputEsp) inputEsp.value = 'Medicina General';
-      if (inputConsultorio) inputConsultorio.value = 'Consultorio 101';
       if (inputPhone) inputPhone.value = '+507 6';
       if (inputFee) inputFee.value = '100';
+      if (inputActivo) inputActivo.value = 'true';
+      if (inputEmail) inputEmail.value = '';
+      if (inputEmailWrap) inputEmailWrap.style.display = 'block';
       modal.style.display = 'flex';
     });
 
-    // Abrir modal para editar médico
-    document.querySelectorAll('.btn-edit-doctor').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (!modal) return;
-        const b = btn as HTMLElement;
-        if (modalTitle) modalTitle.textContent = `Editar: Dr(a). ${b.dataset.doctorName}`;
-        if (inputId) inputId.value = b.dataset.doctorId || '';
-        if (inputNombres) inputNombres.value = b.dataset.doctorNombres || '';
-        if (inputApellidos) inputApellidos.value = b.dataset.doctorApellidos || '';
-        if (inputCmp) inputCmp.value = b.dataset.doctorCmp || '';
-        if (inputEsp) inputEsp.value = b.dataset.doctorEsp || 'Cardiología';
-        if (inputConsultorio) inputConsultorio.value = b.dataset.doctorConsultorio || 'Consultorio 201';
-        if (inputPhone) inputPhone.value = b.dataset.doctorPhone || '';
-        if (inputFee) inputFee.value = b.dataset.doctorFee || '120';
-        modal.style.display = 'flex';
-      });
-    });
-
-    modalForm?.addEventListener('submit', (e) => {
+    modalForm?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const doctorName = inputNombres ? `${inputNombres.value} ${inputApellidos?.value || ''}` : 'Especialista';
-      closeModal();
+      if (modalError) modalError.style.display = 'none';
+      const id = inputId?.value.trim() || '';
+      const payload: Record<string, any> = {
+        nombres: inputNombres?.value.trim() || '',
+        apellidos: inputApellidos?.value.trim() || '',
+        numero_colegiatura: inputCmp?.value.trim() || '',
+        especialidad_id: Number(inputEsp?.value || 1),
+        consultorio_id: Number(inputConsultorio?.value || 1),
+        telefono: inputPhone?.value.trim() || '+507 6000-0000',
+        tarifa_consulta: Number(inputFee?.value || 100),
+        esta_activo: (inputActivo?.value || 'true') === 'true',
+        activar_especialidad: Boolean(inputActivarEsp?.checked)
+      };
+      if (!id && inputEmail?.value.trim()) {
+        payload.email = inputEmail.value.trim().toLowerCase();
+      }
 
-      const toast = document.getElementById('toast');
-      if (toast) {
-        toast.textContent = `✓ Ficha médica del Dr(a). ${doctorName} actualizada exitosamente.`;
-        toast.style.display = 'block';
-        setTimeout(() => { if (toast) toast.style.display = 'none'; }, 3500);
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Guardando en Supabase...';
+      }
+
+      try {
+        const endpoint = id ? `/api/catalogos/medicos/${encodeURIComponent(id)}` : '/api/catalogos/medicos';
+        const resp = await fetch(apiUrl(endpoint), {
+          method: id ? 'PATCH' : 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(payload)
+        });
+        const json = await resp.json().catch(() => ({}));
+        if (!resp.ok || !json?.ok) {
+          if (modalError) {
+            modalError.textContent = json?.error || 'No se pudo guardar la ficha médica en Supabase.';
+            modalError.style.display = 'block';
+          }
+          return;
+        }
+        closeModal();
+        showToast(json.message || 'Ficha médica guardada en Supabase.');
+        await cargarCatalogosMedicos();
+      } catch {
+        if (modalError) {
+          modalError.textContent = 'Error de conexión con el backend.';
+          modalError.style.display = 'block';
+        }
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = '✓ Guardar especialista';
+        }
       }
     });
+
+    cargarCatalogosMedicos();
   }
 
   if (document.readyState === 'loading') {

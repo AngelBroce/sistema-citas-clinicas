@@ -34,11 +34,7 @@ if (propRole) {
     </div>
 
     <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-      {role === 'paciente' ? (
-        <a class="button" href="/paciente/reservar">
-          ＋ Reservar nueva cita
-        </a>
-      ) : role === 'doctor' ? (
+      {role === 'paciente' ? null : role === 'doctor' ? (
         <a class="button secondary" href="/doctor/agenda">
           📅 Ver agenda del día
         </a>
@@ -406,6 +402,12 @@ if (propRole) {
   const role = section?.dataset.role || (window.location.pathname.startsWith('/paciente') ? 'paciente' : window.location.pathname.startsWith('/doctor') ? 'doctor' : window.location.pathname.startsWith('/secretaria') ? 'secretaria' : 'admin');
   const activeSession = getSession();
 
+  let liveCatalog: any = {
+    medicos: [...data.medicos],
+    especialidades: [...data.especialidades],
+    consultorios: [...data.consultorios]
+  };
+
   function getCurrentPatientId() {
     if (section?.dataset.patientId) return section.dataset.patientId;
     if (activeSession?.paciente?.id) return activeSession.paciente.id;
@@ -436,7 +438,19 @@ if (propRole) {
    */
   async function syncCitasFromBackend() {
     try {
-      const resp = await fetch(apiUrl('/api/citas'), { headers: getAuthHeaders() });
+      const catPath = role === 'admin' ? '/api/catalogos?incluirInactivos=1' : '/api/citas/catalogos';
+      const [resp, catResp] = await Promise.all([
+        fetch(apiUrl('/api/citas'), { headers: getAuthHeaders() }),
+        fetch(apiUrl(catPath), { headers: getAuthHeaders() }).catch(() => null)
+      ]);
+      if (catResp && catResp.ok) {
+        const catJson = await catResp.json().catch(() => null);
+        if (catJson?.ok && catJson?.data) {
+          if (Array.isArray(catJson.data.medicos)) liveCatalog.medicos = catJson.data.medicos;
+          if (Array.isArray(catJson.data.especialidades)) liveCatalog.especialidades = catJson.data.especialidades;
+          if (Array.isArray(catJson.data.consultorios)) liveCatalog.consultorios = catJson.data.consultorios;
+        }
+      }
       if (!resp.ok) return;
       const json = await resp.json();
       if (!json.ok || !Array.isArray(json.data)) return;
@@ -583,7 +597,7 @@ if (propRole) {
   };
 
   function getDoctor(id: string) {
-    return data.medicos.find(m => m.id === id) || { nombres: 'Médico', apellidos: 'Especialista' };
+    return (liveCatalog.medicos || data.medicos).find((m: any) => m.id === id) || { nombres: 'Médico', apellidos: 'Especialista' };
   }
 
   function getPatient(id: string) {
@@ -621,11 +635,11 @@ if (propRole) {
   }
 
   function getSpecialty(id: number) {
-    return data.especialidades.find(e => e.id === id) || { nombre: 'Consulta Médica' };
+    return (liveCatalog.especialidades || data.especialidades).find((e: any) => Number(e.id) === Number(id)) || { nombre: 'Consulta Médica' };
   }
 
   function getRoom(id: number | null | undefined) {
-    return data.consultorios.find(r => r.id === id) || { nombre: 'Consultorio Central' };
+    return (liveCatalog.consultorios || data.consultorios).find((r: any) => Number(r.id) === Number(id)) || { nombre: 'Consultorio Central' };
   }
 
   function formatTime12h(timeStr: string) {

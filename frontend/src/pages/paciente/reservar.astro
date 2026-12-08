@@ -721,7 +721,19 @@ import data from '../../data/seeds.json';
       errorAlert.style.display = 'none';
     };
 
-    // CÁLCULO EN VIVO DESDE SUPABASE (/api/citas/disponibilidad) CON CONTROL ANTI-COLISIONES Y BLOQUEOS
+      let liveCatalog: any = {
+        especialidades: data.especialidades.filter((e: any) =>
+          e.esta_activa !== false &&
+          data.medicos_especialidades.some((me: any) => Number(me.especialidad_id) === Number(e.id))
+        ),
+        medicos: [...data.medicos],
+        medicos_especialidades: [...data.medicos_especialidades],
+        consultorios: [...data.consultorios],
+        horarios_medicos: [...data.horarios_medicos]
+      };
+      let currentAssignedDuration = 30;
+
+      // CÁLCULO EN VIVO DESDE SUPABASE (/api/citas/disponibilidad) CON CONTROL ANTI-COLISIONES Y BLOQUEOS
     const calculateAutomaticSlot = async () => {
       clearBookingError();
       slotAssignedValue.value = '';
@@ -733,24 +745,25 @@ import data from '../../data/seeds.json';
       }
 
       const dateObj = new Date(dateInput.value + 'T12:00:00');
-      const dayOfWeek = dateObj.getDay() || 7;
-      const horario = data.horarios_medicos.find(
-        h => h.medico_id === doctor.value && h.dia_semana === dayOfWeek
+      const dayOfWeek = dateObj.getDay(); // 0=Dom..6=Sáb
+      const horariosList = liveCatalog.horarios_medicos || [];
+      const horario = horariosList.find(
+        (h: any) => h.medico_id === doctor.value && Number(h.dia_semana) === dayOfWeek && h.esta_activo !== false
       );
 
       if (!horario) {
-        assignedSlotDisplay.textContent = `Sin turno para el día ${dayNames[dayOfWeek]}`;
+        assignedSlotDisplay.textContent = `Sin turno para el día ${dayNames[dayOfWeek || 7]}`;
         assignedSlotDisplay.style.color = '#f59e0b';
         roomInput.value = 'Sin consultorio';
         if (assignedRoomBadge) assignedRoomBadge.textContent = 'No programado';
-        infoText.textContent = '⚠️ Este especialista atiende de Lunes a Sábado. Selecciona otro día hábil.';
+        infoText.textContent = '⚠️ Este especialista no tiene horario configurado para ese día. Selecciona otro día hábil.';
         if (submitBtn) submitBtn.disabled = true;
         return;
       }
 
-      const room = data.consultorios.find(c => c.id === horario.consultorio_id);
+      const room = (liveCatalog.consultorios || []).find((c: any) => Number(c.id) === Number(horario.consultorio_id));
       roomInput.value = room ? `${room.nombre} (${room.piso})` : 'Consultorio General';
-      roomInput.dataset.id = String(room ? room.id : '1');
+      roomInput.dataset.id = String(room ? room.id : (horario.consultorio_id || '1'));
       if (assignedRoomBadge) assignedRoomBadge.textContent = room ? room.nombre : 'Consultorio';
 
       assignedSlotDisplay.textContent = 'Consultando disponibilidad real...';
@@ -766,13 +779,16 @@ import data from '../../data/seeds.json';
 
         if (resp.ok && slots.length > 0) {
           const primero = slots[0];
-          const dur = primero.duracionMin || horario.duracion_cita_min || 30;
+          const dur = Number(primero.duracionMin || horario.duracion_cita_min || 30);
+          currentAssignedDuration = dur;
           slotAssignedValue.value = primero.horaInicio;
           const time12 = formatTime12h(primero.horaInicio);
           const end12 = formatTime12h(primero.horaFin);
           assignedSlotDisplay.textContent = `${time12} - ${end12} (${dur} min)`;
           assignedSlotDisplay.style.color = '#10b981';
-          infoText.textContent = `✓ Disponibilidad verificada en Supabase: ${slots.length} turnos libres. Próxima ranura automática: ${time12}.`;
+          const summaryDurEl = document.getElementById('summary-duracion');
+          if (summaryDurEl) summaryDurEl.textContent = `${dur} minutos`;
+          infoText.textContent = `✓ Disponibilidad verificada en Supabase: ${slots.length} turnos libres (${dur} min). Próxima ranura automática: ${time12}.`;
           if (submitBtn) {
             submitBtn.disabled = false;
             submitBtn.textContent = `✅ Confirmar Cita Médica (${time12})`;
@@ -794,14 +810,39 @@ import data from '../../data/seeds.json';
       }
     };
 
+    const rebuildSpecialties = () => {
+      const prev = specialty.value;
+      specialty.replaceChildren();
+      const activeEsps = liveCatalog.especialidades || [];
+      if (activeEsps.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'Sin especialidades activas disponibles';
+        specialty.append(opt);
+        return;
+      }
+      activeEsps.forEach((e: any) => {
+        const opt = document.createElement('option');
+        opt.value = String(e.id);
+        opt.textContent = e.nombre;
+        specialty.append(opt);
+      });
+      if (prev && Array.from(specialty.options).some(o => o.value === prev)) {
+        specialty.value = prev;
+      }
+    };
+
     const updateDoctors = () => {
       doctor.replaceChildren();
       const espId = Number(specialty.value);
-      const matchingDoctors = data.medicos.filter(m =>
-        data.medicos_especialidades.some(e => e.medico_id === m.id && e.especialidad_id === espId)
+      const matchingDoctors = (liveCatalog.medicos || []).filter((m: any) =>
+        m.esta_activo !== false &&
+        (liveCatalog.medicos_especialidades || []).some(
+          (e: any) => e.medico_id === m.id && Number(e.especialidad_id) === espId
+        )
       );
 
-      matchingDoctors.forEach(m => {
+      matchingDoctors.forEach((m: any) => {
         const opt = document.createElement('option');
         opt.value = m.id;
         opt.textContent = `Dr(a). ${m.nombres} ${m.apellidos} (CMP: ${m.numero_colegiatura})`;
@@ -815,8 +856,22 @@ import data from '../../data/seeds.json';
     doctor.addEventListener('change', calculateAutomaticSlot);
     dateInput.addEventListener('change', calculateAutomaticSlot);
 
-    // Inicializar
+    async function hydrateBookingCatalogs() {
+      try {
+        const resp = await fetch(apiUrl('/api/citas/catalogos'), { headers: getAuthHeaders() });
+        const json = await resp.json();
+        if (resp.ok && json?.data && Array.isArray(json.data.especialidades)) {
+          liveCatalog = json.data;
+        }
+      } catch {}
+      rebuildSpecialties();
+      updateDoctors();
+    }
+
+    // Inicializar con seeds mientras carga el catálogo en vivo desde Supabase
+    rebuildSpecialties();
     updateDoctors();
+    hydrateBookingCatalogs();
 
     // Procesar reserva automática REAL contra Supabase y verificar HTTP ok
     form.addEventListener('submit', async (e) => {
@@ -893,8 +948,8 @@ import data from '../../data/seeds.json';
           reservado_por: 'PACIENTE'
         });
 
-        const m = data.medicos.find(x => x.id === medicoId);
-        const esp = data.especialidades.find(x => x.id === especialidadId);
+        const m = (liveCatalog.medicos || data.medicos).find((x: any) => x.id === medicoId);
+        const esp = (liveCatalog.especialidades || data.especialidades).find((x: any) => Number(x.id) === especialidadId);
 
         if (summaryContent) {
           summaryContent.innerHTML = `
@@ -924,7 +979,7 @@ import data from '../../data/seeds.json';
           `• Especialidad: ${esp?.nombre || 'Consulta Médica'}\n` +
           `• Médico: Dr(a). ${m?.nombres} ${m?.apellidos}\n` +
           `• Consultorio: ${roomInput.value}\n` +
-          `• Horario: ${fecha} ${formatTime12h(hora)} (30 min)`
+          `• Horario: ${fecha} ${formatTime12h(hora)} (${currentAssignedDuration} min)`
         );
         const gcalLocation = encodeURIComponent(`MedPulse Clinic Sede Central - ${roomInput.value}`);
         const googleCalendarUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${gcalTitle}&dates=${startGCal}/${endGCal}&details=${gcalDetails}&location=${gcalLocation}`;

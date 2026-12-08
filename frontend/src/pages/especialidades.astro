@@ -1,8 +1,244 @@
 ---
 import Layout from '../layouts/Layout.astro';
-import data from '../data/seeds.json';
-import EntityForm from '../components/EntityForm.astro';
 ---
+
 <Layout title="Especialidades" role="admin">
-{data.especialidades.map((row, i) => <EntityForm table="especialidades" values={row} title={row.nombre || "Especialidad " + (i + 1)}/>)}
+  <section class="card" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 22px;">
+    <div>
+      <span class="badge green" style="margin-bottom: 6px;">⚕️ Regla Clínica de Disponibilidad</span>
+      <h2 style="margin: 0 0 4px 0; font-size: 20px;">Catálogo de Especialidades Médicas</h2>
+      <p class="muted" style="margin: 0; font-size: 13px;">
+        Solo las especialidades <strong>Activas</strong> con al menos <strong>1 médico activo asignado</strong> aparecen visibles para agendar citas. No se puede activar una especialidad sin médico.
+      </p>
+    </div>
+    <button type="button" id="btn-new-especialidad" class="button primary-glow">
+      ＋ Nueva Especialidad
+    </button>
+  </section>
+
+  <div id="especialidades-list" style="display: grid; gap: 18px;">
+    <section class="card">
+      <p class="muted" style="margin: 0;">Cargando especialidades desde Supabase...</p>
+    </section>
+  </div>
+
+  <!-- Modal Nueva Especialidad -->
+  <div id="esp-modal-overlay" class="ticket-modal-overlay" style="display: none;">
+    <div class="ticket-modal-card">
+      <div class="ticket-modal-header">
+        <div>
+          <strong style="color: #ffffff; font-size: 16px;">⚕️ Registrar Nueva Especialidad</strong>
+          <small style="display: block; color: #fbbf24;">Se crea inactiva hasta asignarle un médico en /medicos</small>
+        </div>
+        <button type="button" id="btn-close-esp-modal" class="ticket-close-btn">&times;</button>
+      </div>
+      <form id="new-esp-form">
+        <div class="ticket-modal-body" style="display: grid; gap: 14px;">
+          <label>
+            Nombre de la especialidad
+            <input type="text" id="new-esp-nombre" placeholder="Ej. Neurología Clínica" required />
+          </label>
+          <label>
+            Duración estimada por consulta (minutos)
+            <input type="number" id="new-esp-duracion" min="10" max="180" value="30" required />
+          </label>
+          <label>
+            Descripción clínica
+            <textarea id="new-esp-desc" rows="3" placeholder="Servicios y procedimientos que cubre la especialidad..."></textarea>
+          </label>
+        </div>
+        <div class="ticket-modal-footer">
+          <button type="button" id="btn-cancel-esp-modal" class="button secondary">Cancelar</button>
+          <button type="submit" class="button primary-glow">✓ Crear especialidad</button>
+        </div>
+      </form>
+    </div>
+  </div>
 </Layout>
+
+<script>
+  import { apiUrl, escapeHtml, getAuthHeaders } from '../data/api';
+
+  let especialidades: any[] = [];
+
+  function showToast(msg: string, isError = false) {
+    const toast = document.getElementById('toast');
+    if (!toast) return;
+    toast.textContent = msg;
+    toast.style.background = isError ? '#7f1d1d' : '';
+    toast.style.color = isError ? '#fecaca' : '';
+    toast.style.display = 'block';
+    setTimeout(() => {
+      toast.style.display = 'none';
+      toast.style.background = '';
+      toast.style.color = '';
+    }, 4200);
+  }
+
+  function renderEspecialidades() {
+    const container = document.getElementById('especialidades-list');
+    if (!container) return;
+
+    if (especialidades.length === 0) {
+      container.innerHTML = `<section class="card"><p class="muted" style="margin:0;">No hay especialidades registradas.</p></section>`;
+      return;
+    }
+
+    container.innerHTML = especialidades.map((e) => {
+      const medCount = Number(e.medicos_count || 0);
+      const isAct = Boolean(e.esta_activa);
+      const canActivate = medCount > 0;
+
+      return `
+        <section class="card" data-esp-id="${escapeHtml(e.id)}">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px;">
+            <div>
+              <h2 style="margin: 0; font-size: 18px;">${escapeHtml(e.nombre)}</h2>
+              <small class="muted">ID #${escapeHtml(e.id)} · ${medCount} ${medCount === 1 ? 'médico activo' : 'médicos activos'}</small>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <span class="badge ${medCount > 0 ? 'blue' : 'amber'}">🩺 ${medCount} médico(s)</span>
+              <span class="badge ${isAct ? 'green' : 'red'}">${isAct ? '✓ Activa en reservas' : 'Inactiva (Oculta)'}</span>
+            </div>
+          </div>
+
+          ${!canActivate ? `
+            <div style="margin-bottom: 14px; padding: 10px 14px; border-radius: 8px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a; font-size: 12px;">
+              ⚠️ <strong>Especialidad sin médico asignado:</strong> permanece inactiva y oculta para reservas hasta que registres o asignes al menos 1 médico en <a href="/medicos" style="color: #38bdf8; text-decoration: underline;">Médicos</a>.
+            </div>
+          ` : ''}
+
+          <form class="esp-edit-form" data-id="${escapeHtml(e.id)}" data-med-count="${medCount}">
+            <div class="form-grid">
+              <label>
+                Nombre
+                <input type="text" name="nombre" value="${escapeHtml(e.nombre)}" required />
+              </label>
+              <label>
+                Duración base (minutos)
+                <input type="number" name="duracion_estimada_min" min="10" max="180" value="${escapeHtml(e.duracion_estimada_min)}" required />
+              </label>
+              <label>
+                Estado
+                <select name="esta_activa">
+                  <option value="true" ${isAct ? 'selected' : ''} ${!canActivate ? 'disabled' : ''}>Sí (Activa — visible en citas)</option>
+                  <option value="false" ${!isAct ? 'selected' : ''}>No (Inactiva — oculta)</option>
+                </select>
+              </label>
+              <label>
+                Descripción
+                <input type="text" name="descripcion" value="${escapeHtml(e.descripcion || '')}" />
+              </label>
+            </div>
+
+            <div class="form-actions" style="justify-content: space-between; align-items: center;">
+              <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <button type="submit" class="button">💾 Guardar cambios</button>
+                <button type="button" class="button secondary btn-reset-esp">Restablecer</button>
+              </div>
+              <small class="muted">Al cambiar la duración base se actualizan los horarios de sus médicos principales.</small>
+            </div>
+          </form>
+        </section>
+      `;
+    }).join('');
+
+    container.querySelectorAll('.esp-edit-form').forEach((formEl) => {
+      const form = formEl as HTMLFormElement;
+      const id = form.dataset.id;
+      const medCount = Number(form.dataset.medCount || 0);
+
+      form.querySelector('.btn-reset-esp')?.addEventListener('click', () => {
+        renderEspecialidades();
+        showToast('Valores restaurados.');
+      });
+
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(form);
+        const wantActive = String(fd.get('esta_activa')) === 'true';
+
+        if (wantActive && medCount === 0) {
+          showToast('No puedes activar esta especialidad hasta agregar al menos un médico de la misma.', true);
+          return;
+        }
+
+        const btn = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+        if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
+
+        try {
+          const resp = await fetch(apiUrl(`/api/catalogos/especialidades/${encodeURIComponent(id || '')}`), {
+            method: 'PATCH',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({
+              nombre: String(fd.get('nombre') || '').trim(),
+              descripcion: String(fd.get('descripcion') || '').trim(),
+              duracion_estimada_min: Number(fd.get('duracion_estimada_min')),
+              esta_activa: wantActive,
+              propagarDuracion: true
+            })
+          });
+          const json = await resp.json().catch(() => ({}));
+          if (!resp.ok || !json?.ok) {
+            showToast(json?.error || 'No se pudo actualizar la especialidad.', true);
+            return;
+          }
+          showToast(json.message || 'Especialidad guardada en Supabase.');
+          await cargarEspecialidades();
+        } catch {
+          showToast('Error de red al guardar especialidad.', true);
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = '💾 Guardar cambios'; }
+        }
+      });
+    });
+  }
+
+  async function cargarEspecialidades() {
+    try {
+      const resp = await fetch(apiUrl('/api/catalogos?incluirInactivos=1'), { headers: getAuthHeaders() });
+      const json = await resp.json();
+      if (resp.ok && json?.data) {
+        especialidades = json.data.especialidades || [];
+        renderEspecialidades();
+      } else {
+        showToast(json?.error || 'Error cargando especialidades.', true);
+      }
+    } catch {
+      showToast('No se pudo conectar con el servidor.', true);
+    }
+  }
+
+  const modal = document.getElementById('esp-modal-overlay');
+  const closeModal = () => { if (modal) modal.style.display = 'none'; };
+  document.getElementById('btn-new-especialidad')?.addEventListener('click', () => {
+    if (modal) modal.style.display = 'flex';
+  });
+  document.getElementById('btn-close-esp-modal')?.addEventListener('click', closeModal);
+  document.getElementById('btn-cancel-esp-modal')?.addEventListener('click', closeModal);
+  modal?.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+  document.getElementById('new-esp-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nombre = (document.getElementById('new-esp-nombre') as HTMLInputElement).value.trim();
+    const duracion_estimada_min = Number((document.getElementById('new-esp-duracion') as HTMLInputElement).value);
+    const descripcion = (document.getElementById('new-esp-desc') as HTMLTextAreaElement).value.trim();
+
+    const resp = await fetch(apiUrl('/api/catalogos/especialidades'), {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ nombre, duracion_estimada_min, descripcion, esta_activa: false })
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok || !json?.ok) {
+      showToast(json?.error || 'Error creando especialidad.', true);
+      return;
+    }
+    (document.getElementById('new-esp-form') as HTMLFormElement)?.reset();
+    closeModal();
+    showToast(json.message || 'Especialidad creada como inactiva hasta asignarle un médico.');
+    await cargarEspecialidades();
+  });
+
+  cargarEspecialidades();
+</script>

@@ -49,7 +49,9 @@ export class CitasController {
   public static async getCatalogos(req: Request, res: Response) {
     try {
       const isStaff = req.authUser && ['ADMINISTRADOR', 'RECEPCIONISTA', 'MEDICO'].includes(req.authUser.rol);
-      const resultado = await AgendamientoService.obtenerCatalogos(Boolean(isStaff));
+      const isAdmin = req.authUser?.rol === 'ADMINISTRADOR';
+      const incluirInactivos = isAdmin && req.query.incluirInactivos === '1';
+      const resultado = await AgendamientoService.obtenerCatalogos(Boolean(isStaff), incluirInactivos);
       return res.json(resultado);
     } catch (error: any) {
       return res.status(500).json({
@@ -99,7 +101,7 @@ export class CitasController {
         consultorioId: consultorioId ? Number(consultorioId) : undefined,
         fecha,
         horaInicio,
-        duracionMin: duracionMin ? Number(duracionMin) : 30,
+        duracionMin: duracionMin ? Number(duracionMin) : undefined,
         motivoConsulta,
         canalOrigen: canalFinal,
         reservadoPor: reservadoPorFinal,
@@ -114,6 +116,12 @@ export class CitasController {
         data: nuevaCita
       });
     } catch (error: any) {
+      if (error.message?.includes('ESPECIALIDAD_INACTIVA')) {
+        return res.status(400).json({
+          ok: false,
+          error: error.message
+        });
+      }
       if (error.message?.includes('CONFLICTO_HORARIO') || error.message?.includes('MEDICO_BLOQUEADO')) {
         return res.status(409).json({
           ok: false,

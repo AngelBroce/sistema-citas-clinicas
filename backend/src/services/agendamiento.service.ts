@@ -57,10 +57,14 @@ export class AgendamientoService {
     return process.env.DISABLE_DB !== 'true' && process.env.NODE_ENV !== 'test';
   }
 
+  public static setHorariosEnMemoria(horarios: MedicoHorarioDef[]): void {
+    this.horariosMedicos = [...horarios];
+  }
+
   private static async sincronizarDesdePostgres(): Promise<void> {
     if (!this.isDbEnabled()) return;
     try {
-      const [citasRes, bloqueosRes] = await Promise.all([
+      const [citasRes, bloqueosRes, horariosRes] = await Promise.all([
         pool.query(`
           SELECT c.id, c.codigo_cita, c.paciente_id, c.medico_id, c.especialidad_id,
                  c.consultorio_id, c.fecha_hora_inicio, c.fecha_hora_fin, c.estado,
@@ -76,6 +80,12 @@ export class AgendamientoService {
           SELECT id, medico_id, fecha_hora_inicio, fecha_hora_fin, motivo, creado_en
           FROM public.bloqueos_agenda_medicos
           ORDER BY fecha_hora_inicio ASC
+        `),
+        pool.query(`
+          SELECT medico_id, consultorio_id, dia_semana, hora_inicio, hora_fin, duracion_cita_min
+          FROM public.horarios_medicos
+          WHERE esta_activo = TRUE
+          ORDER BY dia_semana ASC, hora_inicio ASC, id ASC
         `)
       ]);
 
@@ -107,6 +117,15 @@ export class AgendamientoService {
         fin: new Date(b.fecha_hora_fin).toISOString(),
         motivo: b.motivo,
         creadoEn: new Date(b.creado_en).toISOString()
+      }));
+
+      this.horariosMedicos = horariosRes.rows.map((h) => ({
+        medicoId: String(h.medico_id),
+        consultorioId: h.consultorio_id ? Number(h.consultorio_id) : 1,
+        diaSemana: Number(h.dia_semana),
+        horaInicio: String(h.hora_inicio).slice(0, 5),
+        horaFin: String(h.hora_fin).slice(0, 5),
+        duracionMin: Number(h.duracion_cita_min || 30)
       }));
     } catch {
       // Fallback silencioso a memoria si la base de datos no está disponible
@@ -245,16 +264,33 @@ export class AgendamientoService {
   /**
    * Obtiene catálogos clínicos reales desde Supabase (especialidades, consultorios, médicos, horarios).
    */
-  public static async obtenerCatalogos(incluirPacientes = false) {
+  public static async obtenerCatalogos(incluirPacientes = false, incluirInactivos = false) {
     if (!this.isDbEnabled()) {
       return { ok: true, fuente: 'memoria', data: null };
     }
     const [esps, rooms, docs, rels, horarios, pacs] = await Promise.all([
-      pool.query('SELECT * FROM public.especialidades WHERE esta_activa = TRUE ORDER BY id ASC'),
-      pool.query('SELECT * FROM public.consultorios WHERE esta_activo = TRUE ORDER BY id ASC'),
-      pool.query('SELECT * FROM public.medicos WHERE esta_activo = TRUE ORDER BY apellidos ASC'),
-      pool.query('SELECT * FROM public.medicos_especialidades'),
-      pool.query('SELECT * FROM public.horarios_medicos WHERE esta_activo = TRUE ORDER BY medico_id, dia_semana'),
+      pool.query(`
+        SELECT e.*, COALESCE(mc.cnt, 0)::int AS medicos_count
+        FROM public.especialidades e
+        LEFT JOIN (
+          SELECT me.especialidad_id, COUNT(*)::int AS cnt
+          FROM public.medicos_especialidades me
+          INNER JOIN public.medicos m ON m.id = me.medico_id AND m.esta_activo = TRUE
+          GROUP BY me.especialidad_id
+        ) mc ON mc.especialidad_id = e.id
+        ${incluirInactivos ? '' : 'WHERE e.esta_activa = TRUE AND COALESCE(mc.cnt, 0) > 0'}
+        ORDER BY e.id ASC
+      `),
+      pool.query(
+        `SELECT * FROM public.consultorios ${incluirInactivos ? '' : 'WHERE esta_activo = TRUE '}ORDER BY id ASC`
+      ),
+      pool.query(
+        `SELECT * FROM public.medicos ${incluirInactivos ? '' : 'WHERE esta_activo = TRUE '}ORDER BY apellidos ASC, nombres ASC`
+      ),
+      pool.query('SELECT * FROM public.medicos_especialidades ORDER BY especialidad_id ASC'),
+      pool.query(
+        `SELECT * FROM public.horarios_medicos ${incluirInactivos ? '' : 'WHERE esta_activo = TRUE '}ORDER BY id ASC`
+      ),
       incluirPacientes
         ? pool.query('SELECT id, usuario_id, documento_tipo, documento_numero, nombres, apellidos, telefono, email, grupo_sanguineo, alergias FROM public.pacientes ORDER BY creado_en DESC LIMIT 200')
         : Promise.resolve({ rows: [] })
@@ -280,72 +316,74 @@ export class AgendamientoService {
   public static async obtenerDisponibilidad(medicoId: string, fechaStr: string): Promise<SlotDisponible[]> {
     await this.sincronizarDesdePostgres();
     const fecha = new Date(fechaStr + 'T12:00:00Z');
-    const diaSemana = fecha.getDay(); // 0 a 6
+    const diaSemana = fecha.getUTCDay(); // 0=Dom..6=Sáb
 
-    const horario = this.horariosMedicos.find(h => h.medicoId === medicoId && h.diaSemana === diaSemana);
-    if (!horario) {
+    const horariosDia = this.horariosMedicos.filter(h => h.medicoId === medicoId && h.diaSemana === diaSemana);
+    if (horariosDia.length === 0) {
       return [];
     }
 
     const slots: SlotDisponible[] = [];
-    const duracion = horario.duracionMin;
-
     const toMin = (hhmm: string) => {
       const [h, m] = hhmm.split(':').map(Number);
       return h * 60 + m;
     };
-
     const toHHMM = (minTotal: number) => {
       const h = Math.floor(minTotal / 60).toString().padStart(2, '0');
       const m = (minTotal % 60).toString().padStart(2, '0');
       return `${h}:${m}`;
     };
 
-    const startMin = toMin(horario.horaInicio);
-    const endMin = toMin(horario.horaFin);
+    for (const horario of horariosDia) {
+      const duracion = Math.max(5, Number(horario.duracionMin) || 30);
+      const startMin = toMin(horario.horaInicio);
+      const endMin = toMin(horario.horaFin);
 
-    for (let current = startMin; current + duracion <= endMin; current += duracion) {
-      const slotInicioStr = toHHMM(current);
-      const slotFinStr = toHHMM(current + duracion);
+      for (let current = startMin; current + duracion <= endMin; current += duracion) {
+        const slotInicioStr = toHHMM(current);
+        const slotFinStr = toHHMM(current + duracion);
 
-      const fechaHoraInicioIso = `${fechaStr}T${slotInicioStr}:00Z`;
-      const fechaHoraFinIso = `${fechaStr}T${slotFinStr}:00Z`;
+        if (slots.some(s => s.horaInicio === slotInicioStr)) continue;
 
-      const hayColisionCita = this.citas.some(c => {
-        if (c.medicoId !== medicoId) return false;
-        if (['CANCELADA', 'NO_ASISTIO'].includes(c.estado)) return false;
+        const fechaHoraInicioIso = `${fechaStr}T${slotInicioStr}:00Z`;
+        const fechaHoraFinIso = `${fechaStr}T${slotFinStr}:00Z`;
 
-        const cInicio = new Date(c.fechaHoraInicio).getTime();
-        const cFin = new Date(c.fechaHoraFin).getTime();
-        const sInicio = new Date(fechaHoraInicioIso).getTime();
-        const sFin = new Date(fechaHoraFinIso).getTime();
+        const hayColisionCita = this.citas.some(c => {
+          if (c.medicoId !== medicoId) return false;
+          if (['CANCELADA', 'NO_ASISTIO'].includes(c.estado)) return false;
 
-        return Math.max(cInicio, sInicio) < Math.min(cFin, sFin);
-      });
+          const cInicio = new Date(c.fechaHoraInicio).getTime();
+          const cFin = new Date(c.fechaHoraFin).getTime();
+          const sInicio = new Date(fechaHoraInicioIso).getTime();
+          const sFin = new Date(fechaHoraFinIso).getTime();
 
-      const hayBloqueo = this.bloqueos.some(b => {
-        if (b.medicoId !== medicoId) return false;
-        const bInicio = new Date(b.inicio).getTime();
-        const bFin = new Date(b.fin).getTime();
-        const sInicio = new Date(fechaHoraInicioIso).getTime();
-        const sFin = new Date(fechaHoraFinIso).getTime();
-
-        return Math.max(bInicio, sInicio) < Math.min(bFin, sFin);
-      });
-
-      if (!hayColisionCita && !hayBloqueo) {
-        slots.push({
-          horaInicio: slotInicioStr,
-          horaFin: slotFinStr,
-          fecha: fechaStr,
-          medicoId,
-          consultorioId: horario.consultorioId,
-          duracionMin: duracion
+          return Math.max(cInicio, sInicio) < Math.min(cFin, sFin);
         });
+
+        const hayBloqueo = this.bloqueos.some(b => {
+          if (b.medicoId !== medicoId) return false;
+          const bInicio = new Date(b.inicio).getTime();
+          const bFin = new Date(b.fin).getTime();
+          const sInicio = new Date(fechaHoraInicioIso).getTime();
+          const sFin = new Date(fechaHoraFinIso).getTime();
+
+          return Math.max(bInicio, sInicio) < Math.min(bFin, sFin);
+        });
+
+        if (!hayColisionCita && !hayBloqueo) {
+          slots.push({
+            horaInicio: slotInicioStr,
+            horaFin: slotFinStr,
+            fecha: fechaStr,
+            medicoId,
+            consultorioId: horario.consultorioId,
+            duracionMin: duracion
+          });
+        }
       }
     }
 
-    return slots;
+    return slots.sort((a, b) => a.horaInicio.localeCompare(b.horaInicio));
   }
 
   /**
@@ -353,7 +391,30 @@ export class AgendamientoService {
    */
   public static async reservarCita(dto: CrearCitaDTO): Promise<CitaResponse> {
     await this.sincronizarDesdePostgres();
-    const duracion = dto.duracionMin || 30;
+
+    if (this.isDbEnabled()) {
+      const espRes = await pool.query(
+        `SELECT e.esta_activa,
+                EXISTS (
+                  SELECT 1 FROM public.medicos_especialidades me
+                  INNER JOIN public.medicos m ON m.id = me.medico_id AND m.esta_activo = TRUE
+                  WHERE me.especialidad_id = e.id
+                ) AS tiene_medicos
+         FROM public.especialidades e WHERE e.id = $1 LIMIT 1`,
+        [dto.especialidadId]
+      );
+      const esp = espRes.rows[0];
+      if (!esp || !esp.esta_activa || !esp.tiene_medicos) {
+        throw new Error('ESPECIALIDAD_INACTIVA: La especialidad seleccionada no está activa o no cuenta con médicos disponibles.');
+      }
+    }
+
+    const diaSemana = new Date(`${dto.fecha}T12:00:00Z`).getUTCDay();
+    const horarioMatch =
+      this.horariosMedicos.find(
+        h => h.medicoId === dto.medicoId && h.diaSemana === diaSemana && dto.horaInicio >= h.horaInicio && dto.horaInicio < h.horaFin
+      ) || this.horariosMedicos.find(h => h.medicoId === dto.medicoId && h.diaSemana === diaSemana);
+    const duracion = dto.duracionMin && dto.duracionMin > 0 ? dto.duracionMin : (horarioMatch?.duracionMin || 30);
     const fechaHoraInicio = new Date(`${dto.fecha}T${dto.horaInicio}:00Z`);
     const fechaHoraFin = new Date(fechaHoraInicio.getTime() + duracion * 60000);
 
@@ -582,7 +643,7 @@ export class AgendamientoService {
 
     const fechaHoraSolicitadaIso = `${fechaStr}T${horaSolicitada}:00Z`;
     const sInicio = new Date(fechaHoraSolicitadaIso).getTime();
-    const sFin = sInicio + 30 * 60000;
+    const sFin = sInicio + (horario.duracionMin || 30) * 60000;
 
     const citaEnConflicto = this.citas.find(c => {
       if (c.medicoId !== medicoId) return false;

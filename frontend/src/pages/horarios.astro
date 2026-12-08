@@ -1,8 +1,330 @@
 ---
 import Layout from '../layouts/Layout.astro';
-import data from '../data/seeds.json';
-import EntityForm from '../components/EntityForm.astro';
 ---
+
 <Layout title="Horarios médicos" role="admin">
-{data.horarios_medicos.map((row, i) => <EntityForm table="horarios_medicos" values={row} title={"Horario " + (i + 1)}/>)}
+  <section class="card" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 22px;">
+    <div>
+      <span class="badge blue" style="margin-bottom: 6px;">⏱️ Sincronización Directa con Supabase</span>
+      <h2 style="margin: 0 0 4px 0; font-size: 20px;">Configuración de Horarios y Duración de Consultas</h2>
+      <p class="muted" style="margin: 0; font-size: 13px;">
+        Cualquier cambio en duración, horario o consultorio se guarda en <code>horarios_medicos</code> y actualiza al instante los turnos disponibles para pacientes y recepción.
+      </p>
+    </div>
+    <button type="button" id="btn-new-horario" class="button primary-glow">
+      ＋ Nuevo Horario
+    </button>
+  </section>
+
+  <div id="horarios-list" style="display: grid; gap: 18px;">
+    <section class="card">
+      <p class="muted" style="margin: 0;">Cargando horarios médicos desde Supabase...</p>
+    </section>
+  </div>
+
+  <!-- Modal Nuevo Horario -->
+  <div id="horario-modal-overlay" class="ticket-modal-overlay" style="display: none;">
+    <div class="ticket-modal-card">
+      <div class="ticket-modal-header">
+        <div>
+          <strong style="color: #ffffff; font-size: 16px;">⏱️ Registrar Nuevo Horario Médico</strong>
+          <small style="display: block; color: #34d399;">Guardado directo en Supabase</small>
+        </div>
+        <button type="button" id="btn-close-horario-modal" class="ticket-close-btn">&times;</button>
+      </div>
+      <form id="new-horario-form">
+        <div class="ticket-modal-body form-grid">
+          <label>
+            Médico Especialista
+            <select id="new-hor-medico" required></select>
+          </label>
+          <label>
+            Consultorio
+            <select id="new-hor-consultorio" required></select>
+          </label>
+          <label>
+            Día de la semana
+            <select id="new-hor-dia" required>
+              <option value="1">Lunes</option>
+              <option value="2">Martes</option>
+              <option value="3">Miércoles</option>
+              <option value="4">Jueves</option>
+              <option value="5">Viernes</option>
+              <option value="6">Sábado</option>
+              <option value="0">Domingo</option>
+            </select>
+          </label>
+          <label>
+            Duración de cita (minutos)
+            <input type="number" id="new-hor-duracion" min="10" max="180" value="30" required />
+          </label>
+          <label>
+            Hora inicio
+            <input type="time" id="new-hor-inicio" value="08:00" required />
+          </label>
+          <label>
+            Hora fin
+            <input type="time" id="new-hor-fin" value="17:00" required />
+          </label>
+        </div>
+        <div class="ticket-modal-footer">
+          <button type="button" id="btn-cancel-horario-modal" class="button secondary">Cancelar</button>
+          <button type="submit" class="button primary-glow">✓ Guardar horario</button>
+        </div>
+      </form>
+    </div>
+  </div>
 </Layout>
+
+<script>
+  import { apiUrl, escapeHtml, getAuthHeaders } from '../data/api';
+
+  const DIAS: Record<number, string> = {
+    0: 'Domingo',
+    1: 'Lunes',
+    2: 'Martes',
+    3: 'Miércoles',
+    4: 'Jueves',
+    5: 'Viernes',
+    6: 'Sábado'
+  };
+
+  let medicos: any[] = [];
+  let consultorios: any[] = [];
+  let horarios: any[] = [];
+
+  function showToast(msg: string, isError = false) {
+    const toast = document.getElementById('toast');
+    if (!toast) return;
+    toast.textContent = msg;
+    toast.style.background = isError ? '#7f1d1d' : '';
+    toast.style.color = isError ? '#fecaca' : '';
+    toast.style.display = 'block';
+    setTimeout(() => {
+      toast.style.display = 'none';
+      toast.style.background = '';
+      toast.style.color = '';
+    }, 3800);
+  }
+
+  function populateNewModalSelects() {
+    const medSel = document.getElementById('new-hor-medico') as HTMLSelectElement | null;
+    const roomSel = document.getElementById('new-hor-consultorio') as HTMLSelectElement | null;
+    if (medSel) {
+      medSel.innerHTML = medicos
+        .map(m => `<option value="${escapeHtml(m.id)}">Dr(a). ${escapeHtml(m.nombres)} ${escapeHtml(m.apellidos)}</option>`)
+        .join('');
+    }
+    if (roomSel) {
+      roomSel.innerHTML = consultorios
+        .map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.nombre)} (${escapeHtml(c.piso)})</option>`)
+        .join('');
+    }
+  }
+
+  function renderHorarios() {
+    const container = document.getElementById('horarios-list');
+    if (!container) return;
+
+    if (horarios.length === 0) {
+      container.innerHTML = `
+        <section class="card">
+          <p class="muted" style="margin: 0; text-align: center;">No hay horarios registrados en Supabase. Crea uno nuevo arriba.</p>
+        </section>
+      `;
+      return;
+    }
+
+    container.innerHTML = horarios.map((h, idx) => {
+      const doc = medicos.find(m => m.id === h.medico_id);
+      const diaLabel = DIAS[Number(h.dia_semana)] || `Día ${h.dia_semana}`;
+      const docLabel = doc ? `Dr(a). ${doc.nombres} ${doc.apellidos}` : String(h.medico_id);
+      const isAct = h.esta_activo !== false;
+
+      return `
+        <section class="card horario-card" data-horario-id="${escapeHtml(h.id)}">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px;">
+            <div>
+              <h2 style="margin: 0; font-size: 18px;">Horario ${idx + 1} · ${escapeHtml(diaLabel)}</h2>
+              <small class="muted">${escapeHtml(docLabel)}</small>
+            </div>
+            <span class="badge ${isAct ? 'green' : 'red'}">${isAct ? 'Activo' : 'Inactivo'} · ${escapeHtml(h.duracion_cita_min)} min</span>
+          </div>
+
+          <form class="horario-edit-form" data-id="${escapeHtml(h.id)}">
+            <div class="form-grid">
+              <label>
+                Médico
+                <select name="medico_id" required>
+                  ${medicos.map(m => `<option value="${escapeHtml(m.id)}" ${m.id === h.medico_id ? 'selected' : ''}>Dr(a). ${escapeHtml(m.nombres)} ${escapeHtml(m.apellidos)}</option>`).join('')}
+                </select>
+              </label>
+
+              <label>
+                Consultorio
+                <select name="consultorio_id" required>
+                  ${consultorios.map(c => `<option value="${escapeHtml(c.id)}" ${Number(c.id) === Number(h.consultorio_id) ? 'selected' : ''}>${escapeHtml(c.nombre)} (${escapeHtml(c.piso)})</option>`).join('')}
+                </select>
+              </label>
+
+              <label>
+                Día de la semana
+                <select name="dia_semana" required>
+                  ${[1, 2, 3, 4, 5, 6, 0].map(d => `<option value="${d}" ${Number(h.dia_semana) === d ? 'selected' : ''}>${DIAS[d]}</option>`).join('')}
+                </select>
+              </label>
+
+              <label>
+                Duración de cita (minutos)
+                <input type="number" name="duracion_cita_min" min="10" max="180" value="${escapeHtml(h.duracion_cita_min)}" required />
+              </label>
+
+              <label>
+                Hora de inicio
+                <input type="time" name="hora_inicio" value="${escapeHtml(String(h.hora_inicio).slice(0, 5))}" required />
+              </label>
+
+              <label>
+                Hora de fin
+                <input type="time" name="hora_fin" value="${escapeHtml(String(h.hora_fin).slice(0, 5))}" required />
+              </label>
+
+              <label>
+                Estado en agenda
+                <select name="esta_activo">
+                  <option value="true" ${isAct ? 'selected' : ''}>Sí (Activo)</option>
+                  <option value="false" ${!isAct ? 'selected' : ''}>No (Inactivo)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="form-actions" style="justify-content: space-between; align-items: center;">
+              <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <button type="submit" class="button">💾 Guardar cambios</button>
+                <button type="button" class="button secondary btn-reset-horario">Restablecer</button>
+              </div>
+              <button type="button" class="button secondary btn-del-horario" data-id="${escapeHtml(h.id)}" style="color: #fca5a5; border-color: rgba(239, 68, 68, 0.45);">
+                🗑️ Eliminar
+              </button>
+            </div>
+          </form>
+        </section>
+      `;
+    }).join('');
+
+    container.querySelectorAll('.horario-edit-form').forEach((formEl) => {
+      const form = formEl as HTMLFormElement;
+      const id = form.dataset.id;
+
+      form.querySelector('.btn-reset-horario')?.addEventListener('click', () => {
+        renderHorarios();
+        showToast('Valores originales restaurados.');
+      });
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        const btn = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+        if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
+
+        try {
+          const resp = await fetch(apiUrl(`/api/catalogos/horarios/${encodeURIComponent(id || '')}`), {
+            method: 'PATCH',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({
+              medico_id: String(fd.get('medico_id') || ''),
+              consultorio_id: Number(fd.get('consultorio_id')),
+              dia_semana: Number(fd.get('dia_semana')),
+              duracion_cita_min: Number(fd.get('duracion_cita_min')),
+              hora_inicio: String(fd.get('hora_inicio') || '').slice(0, 5),
+              hora_fin: String(fd.get('hora_fin') || '').slice(0, 5),
+              esta_activo: String(fd.get('esta_activo')) === 'true'
+            })
+          });
+          const json = await resp.json().catch(() => ({}));
+          if (!resp.ok || !json?.ok) {
+            showToast(json?.error || 'Error guardando horario en Supabase.', true);
+            return;
+          }
+          showToast(json.message || 'Horario actualizado en Supabase.');
+          await cargarCatalogos();
+        } catch {
+          showToast('Error de conexión con el backend.', true);
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = '💾 Guardar cambios'; }
+        }
+      });
+    });
+
+    container.querySelectorAll('.btn-del-horario').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = (btn as HTMLElement).dataset.id;
+        if (!id || !confirm(`¿Eliminar el horario #${id} de Supabase?`)) return;
+        const resp = await fetch(apiUrl(`/api/catalogos/horarios/${encodeURIComponent(id)}`), {
+          method: 'DELETE',
+          headers: getAuthHeaders()
+        });
+        const json = await resp.json().catch(() => ({}));
+        if (!resp.ok || !json?.ok) {
+          showToast(json?.error || 'No se pudo eliminar el horario.', true);
+          return;
+        }
+        showToast('Horario eliminado de Supabase.');
+        await cargarCatalogos();
+      });
+    });
+  }
+
+  async function cargarCatalogos() {
+    try {
+      const resp = await fetch(apiUrl('/api/catalogos?incluirInactivos=1'), { headers: getAuthHeaders() });
+      const json = await resp.json();
+      if (resp.ok && json?.data) {
+        medicos = json.data.medicos || [];
+        consultorios = json.data.consultorios || [];
+        horarios = json.data.horarios_medicos || [];
+        populateNewModalSelects();
+        renderHorarios();
+      } else {
+        showToast(json?.error || 'No se pudieron cargar los horarios desde Supabase.', true);
+      }
+    } catch {
+      showToast('Error consultando horarios en el servidor.', true);
+    }
+  }
+
+  const modal = document.getElementById('horario-modal-overlay');
+  const closeModal = () => { if (modal) modal.style.display = 'none'; };
+  document.getElementById('btn-new-horario')?.addEventListener('click', () => {
+    if (modal) modal.style.display = 'flex';
+  });
+  document.getElementById('btn-close-horario-modal')?.addEventListener('click', closeModal);
+  document.getElementById('btn-cancel-horario-modal')?.addEventListener('click', closeModal);
+  modal?.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+  document.getElementById('new-horario-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const medico_id = (document.getElementById('new-hor-medico') as HTMLSelectElement).value;
+    const consultorio_id = Number((document.getElementById('new-hor-consultorio') as HTMLSelectElement).value);
+    const dia_semana = Number((document.getElementById('new-hor-dia') as HTMLSelectElement).value);
+    const duracion_cita_min = Number((document.getElementById('new-hor-duracion') as HTMLInputElement).value);
+    const hora_inicio = (document.getElementById('new-hor-inicio') as HTMLInputElement).value.slice(0, 5);
+    const hora_fin = (document.getElementById('new-hor-fin') as HTMLInputElement).value.slice(0, 5);
+
+    const resp = await fetch(apiUrl('/api/catalogos/horarios'), {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ medico_id, consultorio_id, dia_semana, duracion_cita_min, hora_inicio, hora_fin, esta_activo: true })
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok || !json?.ok) {
+      showToast(json?.error || 'No se pudo crear el horario.', true);
+      return;
+    }
+    closeModal();
+    showToast(json.message || 'Horario registrado en Supabase.');
+    await cargarCatalogos();
+  });
+
+  cargarCatalogos();
+</script>

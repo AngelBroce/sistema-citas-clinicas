@@ -158,5 +158,33 @@ describe('AgendamientoService — Anti Double-Booking y Slots', () => {
     const slotsLiberados = await AgendamientoService.obtenerDisponibilidad(MEDICO_ROBERTO, LUNES_HABIL);
     assert.ok(slotsLiberados.length > 0);
   });
+
+  it('respeta duración personalizada de 40 minutos en slots y al reservar sin duracionMin explícita', async () => {
+    AgendamientoService.setHorariosEnMemoria([
+      {
+        medicoId: MEDICO_ROBERTO,
+        consultorioId: 3,
+        diaSemana: 1,
+        horaInicio: '08:00',
+        horaFin: '10:00',
+        duracionMin: 40
+      }
+    ]);
+
+    const slots40 = await AgendamientoService.obtenerDisponibilidad(MEDICO_ROBERTO, LUNES_HABIL);
+    assert.equal(slots40.length, 3);
+    assert.equal(slots40[0].horaInicio, '08:00');
+    assert.equal(slots40[0].horaFin, '08:40');
+    assert.equal(slots40[0].duracionMin, 40);
+
+    const asignada = await AgendamientoService.asignarCitaAutomatica({
+      pacienteId: PACIENTE_ID,
+      medicoId: MEDICO_ROBERTO,
+      especialidadId: 2,
+      fecha: LUNES_HABIL,
+      reservadoPor: 'PACIENTE'
+    });
+    assert.equal(asignada.horaAsignada, '08:00 - 08:40');
+  });
 });
 

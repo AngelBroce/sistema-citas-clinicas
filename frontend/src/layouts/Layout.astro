@@ -5,9 +5,10 @@ interface Props {
   title: string;
   role?: 'paciente' | 'doctor' | 'secretaria' | 'admin';
   patient?: boolean; // Compatibilidad hacia atrás
+  hideHeaderAction?: boolean;
 }
 
-const { title, role: propRole, patient } = Astro.props;
+const { title, role: propRole, patient, hideHeaderAction = false } = Astro.props;
 const pathname = Astro.url.pathname;
 
 // Determinar el rol actual según la prop o la ruta
@@ -145,10 +146,7 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
     </nav>
 
     <div class="aside-bottom">
-      <button type="button" class="btn-logout-sidebar" id="btn-logout-aside" title="Cerrar sesión en MedPulse" style="background: none; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; color: #f87171; padding: 8px 12px; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 8px; width: 100%; transition: all 0.2s ease;">
-        <span>🚪</span> <span>Cerrar Sesión</span>
-      </button>
-      <small style="color: #64748b; margin-top: 6px; display: block;">Modo: {current.badgeText}</small>
+      <small style="color: #64748b; display: block;">Modo: {current.badgeText}</small>
     </div>
   </aside>
 
@@ -198,7 +196,7 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
         <p class="eyebrow">{current.label}</p>
         <h1>{title}</h1>
       </div>
-      {current.actionHref && current.actionText && (
+      {!hideHeaderAction && current.actionHref && current.actionText && cleanPath !== current.actionHref && (
         <a class="button" href={current.actionHref}>
           {current.actionText}
         </a>
@@ -224,10 +222,6 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
       <span class="icon">{mobileNav.thirdIcon}</span>
       <span>{mobileNav.thirdLabel}</span>
     </a>
-    <button type="button" class="bottom-nav-item btn-logout-mobile" style="background: none; border: 0; color: #f87171; cursor: pointer;">
-      <span class="icon">🚪</span>
-      <span>Salir</span>
-    </button>
   </nav>
 
   <div id="toast" role="status"></div>
@@ -254,8 +248,6 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
     }
 
     document.getElementById('btn-header-logout')?.addEventListener('click', ejecutarDeslogueo);
-    document.getElementById('btn-logout-aside')?.addEventListener('click', ejecutarDeslogueo);
-    document.querySelectorAll('.btn-logout-mobile').forEach(b => b.addEventListener('click', ejecutarDeslogueo));
 
     // Guarda estricta de autenticación y aislamiento de portales por rol
     const session = getSession();

@@ -4,11 +4,13 @@ import triajeRoutes from './triaje.routes.js';
 import authRoutes from './auth.routes.js';
 import dbRoutes from './db.routes.js';
 import whatsappRoutes from './whatsapp.routes.js';
+import catalogosRoutes from './catalogos.routes.js';
 
 const apiRouter = Router();
 
 // Módulo 1: Citas y Conexión de Calendario
 apiRouter.use('/citas', citasRoutes);
+apiRouter.use('/catalogos', catalogosRoutes);
 
 // Módulo 2: Triaje Clínico Inteligente
 apiRouter.use('/triaje', triajeRoutes);
