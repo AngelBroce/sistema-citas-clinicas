@@ -17,6 +17,18 @@ describe('TriajeService — Clasificación Clínica y Derivación', () => {
     assert.equal(res.especialidadSugeridaId, 2);
   });
 
+  it('clasifica como URGENTE ante lenguaje natural sin flags explícitos', async () => {
+    const res = await TriajeService.evaluarPaciente({
+      pacienteId: 'p-1b',
+      motivoPrincipal: 'Me duele el pecho y no puedo respirar bien',
+      sintomas: []
+    });
+
+    assert.equal(res.nivelTriaje, 'URGENTE');
+    assert.equal(res.colorAlerta, 'rojo');
+    assert.equal(res.requiereAtencionInmediata, true);
+  });
+
   it('clasifica como MODERADO (amarillo) con fiebre >= 38.5', async () => {
     const res = await TriajeService.evaluarPaciente({
       pacienteId: 'p-2',
@@ -30,17 +42,47 @@ describe('TriajeService — Clasificación Clínica y Derivación', () => {
     assert.equal(res.requiereAtencionInmediata, false);
   });
 
-  it('clasifica como LEVE (verde) y orienta a Dermatología por síntomas cutáneos', async () => {
+  it('extrae fiebre y días desde el texto sin parámetros numéricos', async () => {
+    const res = await TriajeService.evaluarPaciente({
+      pacienteId: 'p-2b',
+      motivoPrincipal: 'Tengo fiebre de 39 y dolor de cabeza desde hace 2 días',
+      sintomas: []
+    });
+
+    assert.equal(res.nivelTriaje, 'MODERADO');
+    assert.equal(res.colorAlerta, 'amarillo');
+    assert.equal(res.especialidadSugeridaId, 1);
+  });
+
+  it('normaliza tildes y detecta Cardiología y Pediatría correctamente', async () => {
+    const cardio = await TriajeService.evaluarPaciente({
+      pacienteId: 'p-2c',
+      motivoPrincipal: 'Siento palpitación fuerte y presión alta',
+      sintomas: []
+    });
+    assert.equal(cardio.nivelTriaje, 'MODERADO');
+    assert.equal(cardio.especialidadSugeridaId, 2);
+    assert.equal(cardio.especialidadNombre, 'Cardiología');
+
+    const ped = await TriajeService.evaluarPaciente({
+      pacienteId: 'p-2d',
+      motivoPrincipal: 'Mi niño tiene erupción y tos leve',
+      sintomas: []
+    });
+    assert.equal(ped.especialidadSugeridaId, 3);
+    assert.equal(ped.especialidadNombre, 'Pediatría');
+  });
+
+  it('clasifica como LEVE (verde) y orienta a Dermatología (ID 6) por síntomas cutáneos', async () => {
     const res = await TriajeService.evaluarPaciente({
       pacienteId: 'p-3',
       motivoPrincipal: 'Mancha en la piel con picazón leve',
-      sintomas: ['erupcion', 'picazon']
+      sintomas: ['erupción', 'picazón']
     });
 
     assert.equal(res.nivelTriaje, 'LEVE');
     assert.equal(res.colorAlerta, 'verde');
-    assert.equal(res.especialidadSugeridaId, 4);
+    assert.equal(res.especialidadSugeridaId, 6);
     assert.equal(res.especialidadNombre, 'Dermatología');
   });
 });
-

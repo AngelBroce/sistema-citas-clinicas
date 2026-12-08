@@ -21,14 +21,34 @@ describe('ChatbotService — NLU, Guardrails y Agendamiento WhatsApp', () => {
     assert.match(analisis.fechaExtraida || '', /^202\d-\d{2}-\d{2}$/);
   });
 
-  it('aplica guardrail y se niega a recetar medicamentos por WhatsApp', async () => {
+  it('preserva minutos explícitos solicitados por el usuario (ej. 9:15 am)', () => {
+    const analisis = ChatbotService.analizarMensajeConIA('Quiero cita mañana a las 9:15 am');
+    assert.equal(analisis.horaExtraida, '09:15');
+  });
+
+  it('aplica guardrail y se niega a recetar medicamentos o dosis por WhatsApp', async () => {
     const resp = await ChatbotService.procesarMensajeEntrante({
       telefonoRemitente: '+507 6000-1111',
-      mensajeTexto: 'Recetame amoxicilina para el dolor de garganta'
+      mensajeTexto: '¿Qué dosis de ibuprofeno puedo tomar para el dolor?'
     });
 
     assert.equal(resp.citaCreada, null);
     assert.match(resp.respuestaBot, /no estoy autorizado para recetar medicamentos/i);
+    assert.equal(resp.respuestaBot.includes('**'), false);
+  });
+
+  it('evalúa triaje con fiebre de 39 como MODERADO y formato limpio de WhatsApp', async () => {
+    const tel = '+507 6555-7701';
+    ChatbotService.reiniciarConversacion(tel);
+
+    const resp = await ChatbotService.procesarMensajeEntrante({
+      telefonoRemitente: tel,
+      mensajeTexto: 'Tengo fiebre de 39 y dolor de cabeza hace 2 días'
+    });
+
+    assert.equal(resp.conversacion.nivelTriaje, 'MODERADO');
+    assert.equal(resp.conversacion.estadoConversacion, 'ESPERANDO_CEDULA_FECHA');
+    assert.equal(resp.respuestaBot.includes('**'), false);
   });
 
   it('detecta hora llena, sugiere alternativas y crea la cita en PENDIENTE al elegir otra hora', async () => {
@@ -60,7 +80,6 @@ describe('ChatbotService — NLU, Guardrails y Agendamiento WhatsApp', () => {
     assert.equal(respOcupada.citaCreada, null);
     assert.match(respOcupada.respuestaBot, /ocupado|llena|alternativas|elige/i);
 
-    // Elegir la primera alternativa sugerida ("1")
     const respConfirmada = await ChatbotService.procesarMensajeEntrante({
       telefonoRemitente: telPrueba,
       mensajeTexto: '1'
@@ -71,4 +90,3 @@ describe('ChatbotService — NLU, Guardrails y Agendamiento WhatsApp', () => {
     assert.equal(respConfirmada.citaCreada?.pacienteDocumento, '8-999-1234');
   });
 });
-

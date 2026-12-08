@@ -123,3 +123,12 @@
   2. **Selector de Portales en `Layout.astro`:** Corregida la restauración en `/` para ejecutarse únicamente en recarga real (`F5` / `type === 'reload'`) y no redirigir al hacer clic en *Selector de portales*.
   3. **Validación en Vivo + Backend:** Aplicados sanitizadores y reglas estrictas en Médicos (nombres, CMP, teléfono, tarifa `$1–$9,999.99` sin `e`), Horarios (duración `10–180 min` y selectores `a.m./p.m.` cada 15 min), Especialidades, Consultorios (selectores de Piso y validación de nombre/sede), Usuarios (protección para impedir auto-revocación de rol Administrador y edición persistente en tablas de perfil), Agendar Cita en Recepción, Registro de Pacientes (sin opción `Otro`, contacto y teléfono de emergencia separados), Bloqueos de Agenda Médica y Mi Perfil Médico.
 
+## ✅ Bloque 11: Pulido de Triaje IA y Chatbot WhatsApp con Persistencia Supabase
+- **Fecha:** 2026-12-08
+- **Estado:** Cerrado y Verificado (`tsc` + `tsx --test` 23/23 + Verificación en vivo `medpulse-backend-omega.vercel.app`).
+- **Nodos:** Nodo 4 (`backend/src/services/triaje.service.ts`, `backend/src/services/chatbot.service.ts`, `backend/src/controllers/triaje.controller.ts`, `backend/tests/triaje.test.ts`, `backend/tests/chatbot.test.ts`).
+- **Incidencias Resueltas:**
+  1. **Normalización de tildes y extracción automática (`TriajeService`):** Reconoce síntomas con tildes (`presión alta`, `palpitación`, `niño`, `erupción`), extrae temperatura (`fiebre de 39`) y duración (`hace N días`) del texto, corrige `especialidadId` de Dermatología a `6` y amplía frases naturales de alarma roja.
+  2. **Persistencia en Supabase (`ChatbotService`):** Guarda y rehidrata conversaciones y mensajes en `conversaciones_chatbot` y `mensajes_chatbot`, usa zona horaria `America/Panama` para fechas relativas, resuelve médicos y horarios dinámicos desde `AgendamientoService`, amplía guardrails contra recetas/dosis y limpia formato Markdown a `*negrita*` nativo de WhatsApp.
+
+
