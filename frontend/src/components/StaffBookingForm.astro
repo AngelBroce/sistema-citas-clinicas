@@ -68,11 +68,11 @@ const submitLabel = isAdmin ? '🛡️ Guardar y Confirmar Cita (Admin)' : '📋
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
             <label style="margin: 0; font-size: 12px;">
               Nombre del Paciente *
-              <input type="text" id="quick-patient-nombre" placeholder="ej. Carlos Gómez" style="height: 40px; font-size: 13px; width: 100%;" />
+              <input type="text" id="quick-patient-nombre" maxlength="80" placeholder="ej. Carlos Gómez" style="height: 40px; font-size: 13px; width: 100%;" />
             </label>
             <label style="margin: 0; font-size: 12px;">
               Teléfono de Contacto
-              <input type="text" id="quick-patient-tel" placeholder="ej. 6598-2118" style="height: 40px; font-size: 13px; width: 100%;" />
+              <input type="tel" id="quick-patient-tel" maxlength="16" placeholder="ej. 6598-2118" style="height: 40px; font-size: 13px; width: 100%;" />
             </label>
           </div>
 
@@ -287,6 +287,13 @@ const submitLabel = isAdmin ? '🛡️ Guardar y Confirmar Cita (Admin)' : '📋
 <script>
   import data from '../data/seeds.json';
   import { apiUrl, escapeHtml, getAuthHeaders } from '../data/api';
+  import {
+    bindLiveSanitizer,
+    cleanPersonName,
+    cleanPhone,
+    isValidPersonName,
+    isValidPhone
+  } from '../data/validators';
 
   const STORAGE_KEY = 'medpulse_citas_v2';
 
@@ -403,6 +410,9 @@ const submitLabel = isAdmin ? '🛡️ Guardar y Confirmar Cita (Admin)' : '📋
     const quickNombre = document.getElementById('quick-patient-nombre') as HTMLInputElement | null;
     const quickTel = document.getElementById('quick-patient-tel') as HTMLInputElement | null;
 
+    bindLiveSanitizer(quickNombre, (v) => cleanPersonName(v, 80));
+    bindLiveSanitizer(quickTel, (v) => cleanPhone(v, 16));
+
     if (toggleCedulaBtn && cedulaContainer) {
       toggleCedulaBtn.addEventListener('click', () => {
         const isOpen = cedulaContainer.style.display === 'block';
@@ -441,8 +451,19 @@ const submitLabel = isAdmin ? '🛡️ Guardar y Confirmar Cita (Admin)' : '📋
         alert('Por favor ingresa Tomo y Asiento válidos para la cédula.');
         return;
       }
-      const nombreStr = quickNombre?.value.trim() || 'Paciente Recepción';
-      const telStr = quickTel?.value.trim() || '+507 6598-2118';
+      const nombreStr = quickNombre?.value.trim() || '';
+      const telStr = quickTel?.value.trim() || '';
+      if (!isValidPersonName(nombreStr)) {
+        alert('Ingresa un nombre válido del paciente (solo letras y espacios, mínimo 2 caracteres).');
+        quickNombre?.focus();
+        return;
+      }
+      if (telStr && !isValidPhone(telStr)) {
+        alert('El teléfono de contacto solo debe contener números, guiones, espacios o prefijo +.');
+        quickTel?.focus();
+        return;
+      }
+      const telFinal = telStr || '+507 6598-2118';
 
       const customP = JSON.parse(localStorage.getItem('medpulse_custom_patients') || '[]');
       const existente = customP.find((p: any) => p.documento_numero === cedulaStr);
@@ -456,7 +477,7 @@ const submitLabel = isAdmin ? '🛡️ Guardar y Confirmar Cita (Admin)' : '📋
           apellidos: partes.slice(1).join(' ') || 'Recepción',
           documento_tipo: 'CEDULA_PANAMA',
           documento_numero: cedulaStr,
-          telefono: telStr,
+          telefono: telFinal,
           email: 'paciente@medpulse.pa'
         };
         customP.push(pacObj);

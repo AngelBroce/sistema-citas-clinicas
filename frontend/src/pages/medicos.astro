@@ -235,17 +235,17 @@ const totalConsultorios = data.consultorios.length;
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
             NOMBRES
-            <input type="text" id="modal-doc-nombres" required />
+            <input type="text" id="modal-doc-nombres" maxlength="60" placeholder="Ej. Roberto" required />
           </label>
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
             APELLIDOS
-            <input type="text" id="modal-doc-apellidos" required />
+            <input type="text" id="modal-doc-apellidos" maxlength="60" placeholder="Ej. Mendoza Valdivia" required />
           </label>
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
             COLEGIATURA (CMP / REGISTRO)
-            <input type="text" id="modal-doc-cmp" required placeholder="CMP-XXXXX" />
+            <input type="text" id="modal-doc-cmp" maxlength="20" required placeholder="CMP-45892" />
           </label>
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
@@ -268,12 +268,12 @@ const totalConsultorios = data.consultorios.length;
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
             TELÉFONO DE CONTACTO
-            <input type="tel" id="modal-doc-phone" placeholder="+507 6000-0000" />
+            <input type="tel" id="modal-doc-phone" maxlength="16" placeholder="+507 6000-0000" />
           </label>
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
-            TARIFA DE CONSULTA (USD $)
-            <input type="number" id="modal-doc-fee" min="20" max="500" step="5" value="100" required />
+            TARIFA DE CONSULTA (USD $1 – $9,999.99)
+            <input type="text" id="modal-doc-fee" inputmode="decimal" maxlength="7" value="100" required />
           </label>
 
           <label style="font-size: 11px; color: #94a3b8; font-weight: 700;">
@@ -449,6 +449,19 @@ const totalConsultorios = data.consultorios.length;
 
 <script>
   import { apiUrl, escapeHtml, getAuthHeaders } from '../data/api';
+  import {
+    bindLiveSanitizer,
+    blockNumericNonDigits,
+    cleanColegiatura,
+    cleanCurrency,
+    cleanPersonName,
+    cleanPhone,
+    isValidColegiatura,
+    isValidEmail,
+    isValidFee,
+    isValidPersonName,
+    isValidPhone
+  } from '../data/validators';
 
   function initDoctorsDirectory() {
     const searchInput = document.getElementById('search-doctors-input') as HTMLInputElement | null;
@@ -477,6 +490,13 @@ const totalConsultorios = data.consultorios.length;
     const inputEmailWrap = document.getElementById('modal-doc-email-wrap');
     const inputEmail = document.getElementById('modal-doc-email') as HTMLInputElement | null;
     const inputActivarEsp = document.getElementById('modal-doc-activar-esp') as HTMLInputElement | null;
+
+    bindLiveSanitizer(inputNombres, (v) => cleanPersonName(v, 60));
+    bindLiveSanitizer(inputApellidos, (v) => cleanPersonName(v, 60));
+    bindLiveSanitizer(inputCmp, (v) => cleanColegiatura(v, 20));
+    bindLiveSanitizer(inputPhone, (v) => cleanPhone(v, 16));
+    bindLiveSanitizer(inputFee, (v) => cleanCurrency(v, 9999.99));
+    blockNumericNonDigits(inputFee, true);
 
     let currentFilter = 'ALL';
     let catalogData: any = {
@@ -727,19 +747,50 @@ const totalConsultorios = data.consultorios.length;
       e.preventDefault();
       if (modalError) modalError.style.display = 'none';
       const id = inputId?.value.trim() || '';
+      const nomVal = inputNombres?.value.trim() || '';
+      const apeVal = inputApellidos?.value.trim() || '';
+      const cmpVal = inputCmp?.value.trim().toUpperCase() || '';
+      const telVal = inputPhone?.value.trim() || '';
+      const feeVal = Number(inputFee?.value || 0);
+      const emailVal = inputEmail?.value.trim().toLowerCase() || '';
+
+      const failValidation = (msg: string, focusEl?: HTMLElement | null) => {
+        if (modalError) {
+          modalError.textContent = msg;
+          modalError.style.display = 'block';
+        }
+        focusEl?.focus();
+      };
+
+      if (!isValidPersonName(nomVal) || !isValidPersonName(apeVal)) {
+        return failValidation('Nombres y apellidos solo deben contener letras y espacios (mín. 2 caracteres).', !isValidPersonName(nomVal) ? inputNombres : inputApellidos);
+      }
+      if (!isValidColegiatura(cmpVal)) {
+        return failValidation('La colegiatura (CMP) solo acepta letras, números y guiones (ej. CMP-45892).', inputCmp);
+      }
+      if (telVal && !isValidPhone(telVal)) {
+        return failValidation('El teléfono solo debe contener números, guiones, espacios o prefijo + (7-15 dígitos).', inputPhone);
+      }
+      if (!isValidFee(feeVal)) {
+        return failValidation('La tarifa de consulta debe estar entre $1 y $9,999.99.', inputFee);
+      }
+      if (!id && emailVal && !isValidEmail(emailVal)) {
+        return failValidation('El correo electrónico de acceso no tiene un formato válido.', inputEmail);
+      }
+
       const payload: Record<string, any> = {
-        nombres: inputNombres?.value.trim() || '',
-        apellidos: inputApellidos?.value.trim() || '',
-        numero_colegiatura: inputCmp?.value.trim() || '',
+        nombres: nomVal,
+        apellidos: apeVal,
+        numero_colegiatura: cmpVal,
         especialidad_id: Number(inputEsp?.value || 1),
         consultorio_id: Number(inputConsultorio?.value || 1),
-        telefono: inputPhone?.value.trim() || '+507 6000-0000',
-        tarifa_consulta: Number(inputFee?.value || 100),
+        telefono: telVal || '+507 6000-0000',
+        tarifa_consulta: feeVal,
         esta_activo: (inputActivo?.value || 'true') === 'true',
         activar_especialidad: Boolean(inputActivarEsp?.checked)
       };
-      if (!id && inputEmail?.value.trim()) {
-        payload.email = inputEmail.value.trim().toLowerCase();
+      if (!id && emailVal) {
+        payload.email = emailVal;
       }
 
       if (submitBtn) {

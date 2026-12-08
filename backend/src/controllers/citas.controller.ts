@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { AgendamientoService } from '../services/agendamiento.service.js';
 import { CrearCitaDTO, EstadoCita } from '../types/index.js';
+import { isValidBlockReason, sanitizeText } from '../utils/security.js';
 
 const ESTADOS_VALIDOS: EstadoCita[] = [
   'PENDIENTE',
@@ -295,13 +296,20 @@ export class CitasController {
     try {
       const medicoId = req.body?.medicoId || req.authUser?.sub || 'c0000000-0000-0000-0000-000000000001';
       const { fechaInicio, fechaFin, motivo } = req.body || {};
-      if (!fechaInicio || !fechaFin || !motivo) {
+      const motivoClean = sanitizeText(motivo, 120);
+      if (!fechaInicio || !fechaFin || !motivoClean) {
         return res.status(400).json({
           ok: false,
           error: 'Campos requeridos: motivo, fechaInicio y fechaFin.'
         });
       }
-      const bloqueo = await AgendamientoService.crearBloqueo({ medicoId, fechaInicio, fechaFin, motivo });
+      if (!isValidBlockReason(motivoClean)) {
+        return res.status(400).json({
+          ok: false,
+          error: 'El motivo del bloqueo debe describirse con texto válido (solo letras, números, espacios y puntuación básica).'
+        });
+      }
+      const bloqueo = await AgendamientoService.crearBloqueo({ medicoId, fechaInicio, fechaFin, motivo: motivoClean });
       return res.status(201).json({
         ok: true,
         message: 'Bloqueo de agenda registrado en Supabase.',

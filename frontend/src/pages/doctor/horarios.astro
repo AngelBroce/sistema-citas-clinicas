@@ -52,7 +52,7 @@ const dayNames: Record<number, string> = { 1: 'Lunes', 2: 'Martes', 3: 'Miércol
       <form id="doctor-block-form" style="display: grid; gap: 14px; margin-top: 18px;">
         <label>
           Motivo del bloqueo *
-          <input type="text" id="block-motivo" placeholder="Ej. Congreso Anual de Cardiología" required maxlength="200" />
+          <input type="text" id="block-motivo" placeholder="Ej. Congreso Anual de Cardiología" required maxlength="120" />
         </label>
         <div class="form-grid">
           <label>
@@ -84,6 +84,7 @@ const dayNames: Record<number, string> = { 1: 'Lunes', 2: 'Martes', 3: 'Miércol
 
 <script>
   import { apiUrl, escapeHtml, getAuthHeaders, getSession } from '../../data/api';
+  import { bindLiveSanitizer, cleanBlockReason, isValidBlockReason } from '../../data/validators';
 
   const session = getSession();
   const medicoId = session?.usuario?.medicoId || session?.usuario?.id || 'c0000000-0000-0000-0000-000000000001';
@@ -96,6 +97,7 @@ const dayNames: Record<number, string> = { 1: 'Lunes', 2: 'Martes', 3: 'Miércol
   const blocksListEl = document.getElementById('doctor-blocks-list');
 
   const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Panama' }).format(new Date());
+  bindLiveSanitizer(motivoInput, (v) => cleanBlockReason(v, 120));
   if (inicioInput) {
     inicioInput.min = todayIso;
     inicioInput.value = todayIso;
@@ -172,6 +174,11 @@ const dayNames: Record<number, string> = { 1: 'Lunes', 2: 'Martes', 3: 'Miércol
     const fechaInicio = inicioInput?.value || '';
     const fechaFin = finInput?.value || '';
     if (!motivo || !fechaInicio || !fechaFin) return;
+    if (!isValidBlockReason(motivo)) {
+      setFeedback('El motivo del bloqueo debe ser un texto clínico claro (sin caracteres especiales).', true);
+      motivoInput?.focus();
+      return;
+    }
     if (fechaFin < fechaInicio) {
       setFeedback('La fecha de fin debe ser igual o posterior a la fecha de inicio.', true);
       return;

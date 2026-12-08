@@ -281,47 +281,54 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
 
       const lastRoute = sessionStorage.getItem('medpulse_last_route') || '';
       const lastPath = lastRoute.split('?')[0].replace(/\/$/, '') || '/';
+      const navEntry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+      const isPageReload = navEntry?.type === 'reload';
 
-      if (curPath === '/' && lastPath !== '/' && lastPath !== '/login' && isPathAllowedForRole(rol, lastPath)) {
+      if (curPath === '/' && isPageReload && lastPath !== '/' && lastPath !== '/login' && isPathAllowedForRole(rol, lastPath)) {
         window.location.replace(lastRoute);
-      } else if (!isPathAllowedForRole(rol, curPath)) {
-        window.location.replace(homeByRole[rol] || '/login');
       } else {
-        const nameEl = document.querySelector('header .identity strong');
-        const avatarEl = document.querySelector('header .identity .avatar');
-        const roleEl = document.querySelector('header .identity small');
-
-        const displayName = session.paciente
-          ? `${session.paciente.nombres || ''} ${session.paciente.apellidos || ''}`.trim() || session.usuario.nombreCompleto
-          : session.usuario.nombreCompleto;
-
-        if (nameEl && displayName) nameEl.textContent = displayName;
-        if (avatarEl) {
-          const initials = session.usuario.avatar ||
-            displayName
-              .split(/\s+/)
-              .filter(Boolean)
-              .slice(0, 2)
-              .map(p => p[0])
-              .join('')
-              .toUpperCase() || 'MP';
-          avatarEl.textContent = initials;
+        if (curPath === '/' && !isPageReload) {
+          sessionStorage.removeItem('medpulse_last_route');
         }
-        if (roleEl) {
-          roleEl.textContent = session.usuario.detalleRol || session.usuario.email;
-        }
+        if (!isPathAllowedForRole(rol, curPath)) {
+          window.location.replace(homeByRole[rol] || '/login');
+        } else {
+          const nameEl = document.querySelector('header .identity strong');
+          const avatarEl = document.querySelector('header .identity .avatar');
+          const roleEl = document.querySelector('header .identity small');
 
-        if (curPath !== '/') {
-          sessionStorage.setItem('medpulse_last_route', curPath + window.location.search);
-          const maskUrl = () => {
-            if (window.location.pathname !== '/' || window.location.search || window.location.hash) {
-              window.history.replaceState(null, '', '/');
+          const displayName = session.paciente
+            ? `${session.paciente.nombres || ''} ${session.paciente.apellidos || ''}`.trim() || session.usuario.nombreCompleto
+            : session.usuario.nombreCompleto;
+
+          if (nameEl && displayName) nameEl.textContent = displayName;
+          if (avatarEl) {
+            const initials = session.usuario.avatar ||
+              displayName
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map(p => p[0])
+                .join('')
+                .toUpperCase() || 'MP';
+            avatarEl.textContent = initials;
+          }
+          if (roleEl) {
+            roleEl.textContent = session.usuario.detalleRol || session.usuario.email;
+          }
+
+          if (curPath !== '/') {
+            sessionStorage.setItem('medpulse_last_route', curPath + window.location.search);
+            const maskUrl = () => {
+              if (window.location.pathname !== '/' || window.location.search || window.location.hash) {
+                window.history.replaceState(null, '', '/');
+              }
+            };
+            if (document.readyState === 'complete') {
+              setTimeout(maskUrl, 0);
+            } else {
+              window.addEventListener('load', maskUrl, { once: true });
             }
-          };
-          if (document.readyState === 'complete') {
-            setTimeout(maskUrl, 0);
-          } else {
-            window.addEventListener('load', maskUrl, { once: true });
           }
         }
       }

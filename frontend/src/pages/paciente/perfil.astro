@@ -131,22 +131,22 @@ const defaultPaciente = data.pacientes[0];
       <div class="form-grid profile-balanced-grid">
         <label>
           <span class="label-text">Primer Nombre *</span>
-          <input type="text" id="prof-primer-nombre" name="primer_nombre" required style="height: 44px;" />
+          <input type="text" id="prof-primer-nombre" name="primer_nombre" maxlength="40" required style="height: 44px;" />
         </label>
 
         <label>
           <span class="label-text">Segundo Nombre (Opcional)</span>
-          <input type="text" id="prof-segundo-nombre" name="segundo_nombre" style="height: 44px;" />
+          <input type="text" id="prof-segundo-nombre" name="segundo_nombre" maxlength="40" style="height: 44px;" />
         </label>
 
         <label>
           <span class="label-text">Primer Apellido *</span>
-          <input type="text" id="prof-primer-apellido" name="primer_apellido" required style="height: 44px;" />
+          <input type="text" id="prof-primer-apellido" name="primer_apellido" maxlength="40" required style="height: 44px;" />
         </label>
 
         <label>
           <span class="label-text">Segundo Apellido (Opcional)</span>
-          <input type="text" id="prof-segundo-apellido" name="segundo_apellido" style="height: 44px;" />
+          <input type="text" id="prof-segundo-apellido" name="segundo_apellido" maxlength="40" style="height: 44px;" />
         </label>
 
         <label>
@@ -164,7 +164,7 @@ const defaultPaciente = data.pacientes[0];
 
         <label>
           <span class="label-text">Cédula de Panamá (Prefijo - Tomo - Asiento)</span>
-          <input type="text" id="prof-doc-numero" name="documento_numero" placeholder="ej. 8-1234-56789" required style="height: 44px; font-family: monospace; font-size: 15px; color: #34d399;" />
+          <input type="text" id="prof-doc-numero" name="documento_numero" maxlength="15" placeholder="ej. 8-1234-56789" required style="height: 44px; font-family: monospace; font-size: 15px; color: #34d399;" />
         </label>
 
         <label>
@@ -174,12 +174,12 @@ const defaultPaciente = data.pacientes[0];
 
         <label>
           <span class="label-text">Teléfono Celular *</span>
-          <input type="tel" id="prof-telefono" name="telefono" required placeholder="+507 6123-4567" style="height: 44px;" />
+          <input type="tel" id="prof-telefono" name="telefono" maxlength="16" required placeholder="+507 6123-4567" style="height: 44px;" />
         </label>
 
         <label>
           <span class="label-text">Fecha de Nacimiento</span>
-          <input type="date" id="prof-nacimiento" name="fecha_nacimiento" style="height: 44px; color-scheme: dark;" />
+          <input type="date" id="prof-nacimiento" name="fecha_nacimiento" min="1900-01-01" style="height: 44px; color-scheme: dark;" />
         </label>
 
         <label>
@@ -267,12 +267,12 @@ const defaultPaciente = data.pacientes[0];
         <!-- Fila de Contacto y Teléfono de Emergencia Perfectamente Alineados -->
         <label>
           <span class="label-text">Contacto de Emergencia (Nombre y Parentesco)</span>
-          <input type="text" id="prof-contacto-nombre" name="contacto_emergencia_nombre" placeholder="Ej: Rosa Mendoza (Madre)" style="height: 44px;" />
+          <input type="text" id="prof-contacto-nombre" name="contacto_emergencia_nombre" maxlength="80" placeholder="Ej: Rosa Mendoza (Madre)" style="height: 44px;" />
         </label>
 
         <label>
           <span class="label-text">Teléfono de Emergencia</span>
-          <input type="tel" id="prof-contacto-tel" name="contacto_emergencia_telefono" placeholder="+507 6123-4567" style="height: 44px;" />
+          <input type="tel" id="prof-contacto-tel" name="contacto_emergencia_telefono" maxlength="16" placeholder="+507 6123-4567" style="height: 44px;" />
         </label>
       </div>
 
@@ -351,6 +351,18 @@ const defaultPaciente = data.pacientes[0];
 <script>
   import data from '../../data/seeds.json';
   import { apiUrl, escapeHtml, getAuthHeaders, getSession } from '../../data/api';
+  import {
+    bindLiveSanitizer,
+    cleanDocumentNumber,
+    cleanEmergencyName,
+    cleanPersonName,
+    cleanPhone,
+    getTodayPanamaIso,
+    isValidEmergencyName,
+    isValidPanamaDoc,
+    isValidPersonName,
+    isValidPhone
+  } from '../../data/validators';
 
   async function initProfilePage() {
     const defaultP: any = data.pacientes[0];
@@ -527,14 +539,87 @@ const defaultPaciente = data.pacientes[0];
     const form = document.getElementById('patient-profile-form') as HTMLFormElement | null;
     const saveBtn = form?.querySelector('button[type="submit"]') as HTMLButtonElement | null;
 
+    const pNomEl = document.getElementById('prof-primer-nombre') as HTMLInputElement | null;
+    const sNomEl = document.getElementById('prof-segundo-nombre') as HTMLInputElement | null;
+    const pApeEl = document.getElementById('prof-primer-apellido') as HTMLInputElement | null;
+    const sApeEl = document.getElementById('prof-segundo-apellido') as HTMLInputElement | null;
+    const docTipoEl = document.getElementById('prof-doc-tipo') as HTMLSelectElement | null;
+    const docNumEl = document.getElementById('prof-doc-numero') as HTMLInputElement | null;
+    const telEl = document.getElementById('prof-telefono') as HTMLInputElement | null;
+    const nacEl = document.getElementById('prof-nacimiento') as HTMLInputElement | null;
+    const emNomEl = document.getElementById('prof-contacto-nombre') as HTMLInputElement | null;
+    const emTelEl = document.getElementById('prof-contacto-tel') as HTMLInputElement | null;
+
+    if (nacEl) nacEl.max = getTodayPanamaIso();
+    bindLiveSanitizer(pNomEl, (v) => cleanPersonName(v, 40));
+    bindLiveSanitizer(sNomEl, (v) => cleanPersonName(v, 40));
+    bindLiveSanitizer(pApeEl, (v) => cleanPersonName(v, 40));
+    bindLiveSanitizer(sApeEl, (v) => cleanPersonName(v, 40));
+    bindLiveSanitizer(telEl, (v) => cleanPhone(v, 16));
+    bindLiveSanitizer(docNumEl, (v) => cleanDocumentNumber(v, docTipoEl?.value || 'CEDULA_NACIONAL'));
+    bindLiveSanitizer(emNomEl, (v) => cleanEmergencyName(v, 80));
+    bindLiveSanitizer(emTelEl, (v) => cleanPhone(v, 16));
+    docTipoEl?.addEventListener('change', () => {
+      if (docNumEl) {
+        docNumEl.maxLength = docTipoEl.value === 'PASAPORTE' ? 20 : 15;
+        docNumEl.value = cleanDocumentNumber(docNumEl.value, docTipoEl.value);
+      }
+    });
+
     form?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const getVal = (id: string) => (document.getElementById(id) as HTMLInputElement)?.value.trim() || '';
+      const toast = document.getElementById('toast');
+      const showProfileErr = (msg: string, focusEl?: HTMLElement | null) => {
+        if (toast) {
+          toast.textContent = msg;
+          toast.style.background = '#7f1d1d';
+          toast.style.color = '#fecaca';
+          toast.style.display = 'block';
+          setTimeout(() => {
+            toast.style.display = 'none';
+            toast.style.background = '';
+            toast.style.color = '';
+          }, 4000);
+        }
+        focusEl?.focus();
+      };
 
       const pNom = getVal('prof-primer-nombre');
       const sNom = getVal('prof-segundo-nombre');
       const pApe = getVal('prof-primer-apellido');
       const sApe = getVal('prof-segundo-apellido');
+      const docTipoVal = getVal('prof-doc-tipo');
+      const docNumVal = getVal('prof-doc-numero').toUpperCase();
+      const telVal = getVal('prof-telefono');
+      const nacVal = getVal('prof-nacimiento');
+      const emNomVal = getVal('prof-contacto-nombre');
+      const emTelVal = getVal('prof-contacto-tel');
+
+      if (!isValidPersonName(pNom) || (sNom && !isValidPersonName(sNom)) || !isValidPersonName(pApe) || (sApe && !isValidPersonName(sApe))) {
+        return showProfileErr('Los nombres y apellidos solo deben contener letras y espacios.', pNomEl);
+      }
+      if (!isValidPanamaDoc(docTipoVal, docNumVal)) {
+        return showProfileErr(
+          docTipoVal === 'PASAPORTE'
+            ? 'El pasaporte debe tener entre 5 y 20 caracteres alfanuméricos.'
+            : 'La cédula de Panamá debe cumplir el formato Prefijo-Tomo-Asiento (ej. 8-1234-56789).',
+          docNumEl
+        );
+      }
+      if (!isValidPhone(telVal)) {
+        return showProfileErr('El teléfono celular solo debe contener números, guiones, espacios o + (7-15 dígitos).', telEl);
+      }
+      if (nacVal && (nacVal > getTodayPanamaIso() || nacVal < '1900-01-01')) {
+        return showProfileErr('Ingresa una fecha de nacimiento válida (no futura).', nacEl);
+      }
+      if (!isValidEmergencyName(emNomVal)) {
+        return showProfileErr('El contacto de emergencia solo debe contener letras, espacios y paréntesis (sin números ni símbolos).', emNomEl);
+      }
+      if (emTelVal && !isValidPhone(emTelVal)) {
+        return showProfileErr('El teléfono de emergencia solo debe contener números, guiones, espacios o +.', emTelEl);
+      }
+
       const nomFinal = `${pNom}${sNom ? ' ' + sNom : ''}`.trim();
       const apeFinal = `${pApe}${sApe ? ' ' + sApe : ''}`.trim();
 
@@ -545,15 +630,15 @@ const defaultPaciente = data.pacientes[0];
         segundo_apellido: sApe,
         nombres: nomFinal,
         apellidos: apeFinal,
-        documento_tipo: getVal('prof-doc-tipo'),
-        documento_numero: getVal('prof-doc-numero'),
-        fecha_nacimiento: getVal('prof-nacimiento'),
-        telefono: getVal('prof-telefono'),
+        documento_tipo: docTipoVal,
+        documento_numero: docNumVal,
+        fecha_nacimiento: nacVal,
+        telefono: telVal,
         grupo_sanguineo: getVal('prof-grupo-sanguineo'),
         alergias: getVal('prof-alergias'),
         direccion: getVal('prof-direccion'),
-        contacto_emergencia_nombre: getVal('prof-contacto-nombre'),
-        contacto_emergencia_telefono: getVal('prof-contacto-tel')
+        contacto_emergencia_nombre: emNomVal,
+        contacto_emergencia_telefono: emTelVal
       };
 
       const origText = saveBtn?.textContent || '';
@@ -562,7 +647,6 @@ const defaultPaciente = data.pacientes[0];
         saveBtn.textContent = 'Guardando en Supabase...';
       }
 
-      const toast = document.getElementById('toast');
       try {
         const res = await fetch(apiUrl('/api/auth/perfil'), {
           method: 'PATCH',

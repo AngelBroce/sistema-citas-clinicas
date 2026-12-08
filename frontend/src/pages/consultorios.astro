@@ -36,19 +36,32 @@ import Layout from '../layouts/Layout.astro';
         <div class="ticket-modal-body form-grid">
           <label>
             Nombre del consultorio
-            <input type="text" id="new-room-nombre" placeholder="Ej. Consultorio 301" required />
+            <input type="text" id="new-room-nombre" placeholder="Ej. Consultorio 301" maxlength="60" required />
           </label>
           <label>
             Piso / Ubicación
-            <input type="text" id="new-room-piso" placeholder="Ej. Piso 3" value="Piso 1" required />
+            <select id="new-room-piso" required>
+              <option value="Planta Baja">Planta Baja</option>
+              <option value="Piso 1" selected>Piso 1</option>
+              <option value="Piso 2">Piso 2</option>
+              <option value="Piso 3">Piso 3</option>
+              <option value="Piso 4">Piso 4</option>
+              <option value="Piso 5">Piso 5</option>
+              <option value="Piso 6">Piso 6</option>
+              <option value="Piso 7">Piso 7</option>
+              <option value="Piso 8">Piso 8</option>
+              <option value="Piso 9">Piso 9</option>
+              <option value="Piso 10">Piso 10</option>
+              <option value="Sótano 1">Sótano 1</option>
+            </select>
           </label>
           <label>
             Sede clínica
-            <input type="text" id="new-room-sede" value="Sede Central" required />
+            <input type="text" id="new-room-sede" value="Sede Central" maxlength="60" required />
           </label>
           <label>
             Descripción
-            <input type="text" id="new-room-desc" placeholder="Equipamiento clínico..." />
+            <input type="text" id="new-room-desc" placeholder="Equipamiento clínico..." maxlength="250" />
           </label>
         </div>
         <div class="ticket-modal-footer">
@@ -62,6 +75,14 @@ import Layout from '../layouts/Layout.astro';
 
 <script>
   import { apiUrl, escapeHtml, getAuthHeaders } from '../data/api';
+  import {
+    bindLiveSanitizer,
+    buildPisoOptions,
+    cleanRoomName,
+    cleanSedeName,
+    isValidRoomName,
+    isValidSedeName
+  } from '../data/validators';
 
   let consultorios: any[] = [];
 
@@ -104,15 +125,17 @@ import Layout from '../layouts/Layout.astro';
             <div class="form-grid">
               <label>
                 Nombre
-                <input type="text" name="nombre" value="${escapeHtml(c.nombre)}" required />
+                <input type="text" name="nombre" value="${escapeHtml(c.nombre)}" maxlength="60" required />
               </label>
               <label>
                 Piso
-                <input type="text" name="piso" value="${escapeHtml(c.piso)}" required />
+                <select name="piso" required>
+                  ${buildPisoOptions(String(c.piso || 'Piso 1'))}
+                </select>
               </label>
               <label>
                 Sede
-                <input type="text" name="sede" value="${escapeHtml(c.sede)}" required />
+                <input type="text" name="sede" value="${escapeHtml(c.sede)}" maxlength="60" required />
               </label>
               <label>
                 Estado
@@ -138,6 +161,10 @@ import Layout from '../layouts/Layout.astro';
     container.querySelectorAll('.room-edit-form').forEach((formEl) => {
       const form = formEl as HTMLFormElement;
       const id = form.dataset.id;
+      const nomInput = form.querySelector('input[name="nombre"]') as HTMLInputElement | null;
+      const sedeInput = form.querySelector('input[name="sede"]') as HTMLInputElement | null;
+      bindLiveSanitizer(nomInput, cleanRoomName);
+      bindLiveSanitizer(sedeInput, cleanSedeName);
 
       form.querySelector('.btn-reset-room')?.addEventListener('click', () => {
         renderConsultorios();
@@ -147,6 +174,18 @@ import Layout from '../layouts/Layout.astro';
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const fd = new FormData(form);
+        const nombreVal = String(fd.get('nombre') || '').trim();
+        const sedeVal = String(fd.get('sede') || '').trim();
+        if (!isValidRoomName(nombreVal)) {
+          showToast('El nombre del consultorio solo debe contener letras, números, espacios o guiones.', true);
+          nomInput?.focus();
+          return;
+        }
+        if (!isValidSedeName(sedeVal)) {
+          showToast('La sede clínica solo debe contener letras y espacios.', true);
+          sedeInput?.focus();
+          return;
+        }
         const btn = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
         if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
 
@@ -202,12 +241,28 @@ import Layout from '../layouts/Layout.astro';
   document.getElementById('btn-cancel-room-modal')?.addEventListener('click', closeModal);
   modal?.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
 
+  const newRoomNom = document.getElementById('new-room-nombre') as HTMLInputElement | null;
+  const newRoomSede = document.getElementById('new-room-sede') as HTMLInputElement | null;
+  bindLiveSanitizer(newRoomNom, cleanRoomName);
+  bindLiveSanitizer(newRoomSede, cleanSedeName);
+
   document.getElementById('new-room-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const nombre = (document.getElementById('new-room-nombre') as HTMLInputElement).value.trim();
-    const piso = (document.getElementById('new-room-piso') as HTMLInputElement).value.trim();
+    const piso = (document.getElementById('new-room-piso') as HTMLSelectElement).value.trim();
     const sede = (document.getElementById('new-room-sede') as HTMLInputElement).value.trim();
     const descripcion = (document.getElementById('new-room-desc') as HTMLInputElement).value.trim();
+
+    if (!isValidRoomName(nombre)) {
+      showToast('El nombre del consultorio solo debe contener letras, números, espacios o guiones.', true);
+      newRoomNom?.focus();
+      return;
+    }
+    if (!isValidSedeName(sede)) {
+      showToast('La sede clínica solo debe contener letras y espacios.', true);
+      newRoomSede?.focus();
+      return;
+    }
 
     const resp = await fetch(apiUrl('/api/catalogos/consultorios'), {
       method: 'POST',

@@ -23,34 +23,33 @@ import data from '../../data/seeds.json';
           </label>
           <label>
             Número de Documento
-            <input type="text" name="documento_numero" id="sec-doc-numero" placeholder="Ej. 8-1234-56789" autocomplete="off" required />
+            <input type="text" name="documento_numero" id="sec-doc-numero" maxlength="15" placeholder="Ej. 8-1234-56789" autocomplete="off" required />
           </label>
           <label>
             Nombres
-            <input type="text" name="nombres" placeholder="Nombres del paciente" required />
+            <input type="text" name="nombres" id="sec-pac-nombres" maxlength="60" placeholder="Ej. Ana Lucía" required />
           </label>
           <label>
             Apellidos
-            <input type="text" name="apellidos" placeholder="Apellidos completos" required />
+            <input type="text" name="apellidos" id="sec-pac-apellidos" maxlength="60" placeholder="Ej. Morales Castillo" required />
           </label>
           <label>
             Teléfono Móvil
-            <input type="tel" name="telefono" placeholder="+507 6123-4567" autocomplete="tel" required />
+            <input type="tel" name="telefono" id="sec-pac-tel" maxlength="16" placeholder="+507 6123-4567" autocomplete="tel" required />
           </label>
           <label>
             Correo Electrónico
-            <input type="email" name="email" placeholder="paciente@correo.com" required />
+            <input type="email" name="email" id="sec-pac-email" maxlength="120" placeholder="paciente@correo.com" required />
           </label>
           <label>
             Fecha de Nacimiento
-            <input type="date" name="fecha_nacimiento" required />
+            <input type="date" name="fecha_nacimiento" id="sec-pac-nac" min="1900-01-01" required />
           </label>
           <label>
             Género
             <select name="genero" required>
               <option value="MASCULINO">Masculino</option>
               <option value="FEMENINO">Femenino</option>
-              <option value="OTRO">Otro</option>
             </select>
           </label>
         </div>
@@ -68,8 +67,12 @@ import data from '../../data/seeds.json';
             </select>
           </label>
           <label>
-            Contacto de Emergencia
-            <input type="text" name="contacto_emergencia" placeholder="Familiar y teléfono" />
+            Contacto de Emergencia (Nombre y Parentesco)
+            <input type="text" name="contacto_emergencia_nombre" id="sec-pac-em-nombre" maxlength="80" placeholder="Ej. Rosa Salazar (Madre)" />
+          </label>
+          <label>
+            Teléfono de Emergencia
+            <input type="tel" name="contacto_emergencia_telefono" id="sec-pac-em-tel" maxlength="16" placeholder="+507 6123-4567" />
           </label>
         </div>
 
@@ -109,9 +112,21 @@ import data from '../../data/seeds.json';
 <script>
   import data from '../../data/seeds.json';
   import { apiUrl, getAuthHeaders } from '../../data/api';
+  import {
+    bindLiveSanitizer,
+    cleanDocumentNumber,
+    cleanEmergencyName,
+    cleanPersonName,
+    cleanPhone,
+    getTodayPanamaIso,
+    isValidEmail,
+    isValidEmergencyName,
+    isValidPanamaDoc,
+    isValidPersonName,
+    isValidPhone
+  } from '../../data/validators';
 
   const STORAGE_KEY = 'medpulse_custom_patients';
-  const CEDULA_REGEX = /^(\d{1,2}|E|N|PE|\d{1,2}AV|\d{1,2}PI)-\d{1,4}-\d{1,6}$/i;
 
   type PacienteVista = {
     id: string;
@@ -251,11 +266,52 @@ import data from '../../data/seeds.json';
 
     const documento_tipo = get('documento_tipo');
     const documento_numero = get('documento_numero').toUpperCase();
+    const nombres = get('nombres');
+    const apellidos = get('apellidos');
+    const telefono = get('telefono');
     const email = get('email').toLowerCase();
+    const fecha_nacimiento = get('fecha_nacimiento');
+    const contacto_emergencia_nombre = get('contacto_emergencia_nombre');
+    const contacto_emergencia_telefono = get('contacto_emergencia_telefono');
 
-    if (documento_tipo !== 'PASAPORTE' && !CEDULA_REGEX.test(documento_numero)) {
-      showStatus('La cédula debe tener el formato <strong>provincia-tomo-asiento</strong> (ej. 8-1234-56789 o E-8-123456).', 'error');
+    if (!isValidPanamaDoc(documento_tipo, documento_numero)) {
+      showStatus(
+        documento_tipo === 'PASAPORTE'
+          ? 'El pasaporte debe tener entre 5 y 20 caracteres alfanuméricos.'
+          : 'La cédula debe tener el formato <strong>Prefijo-Tomo-Asiento</strong> (ej. 8-1234-56789 o E-8-123456).',
+        'error'
+      );
       document.getElementById('sec-doc-numero')?.focus();
+      return;
+    }
+    if (!isValidPersonName(nombres) || !isValidPersonName(apellidos)) {
+      showStatus('Nombres y apellidos solo deben contener letras y espacios (mín. 2 caracteres).', 'error');
+      document.getElementById(!isValidPersonName(nombres) ? 'sec-pac-nombres' : 'sec-pac-apellidos')?.focus();
+      return;
+    }
+    if (!isValidPhone(telefono)) {
+      showStatus('El teléfono móvil solo debe contener números, guiones, espacios o prefijo + (7-15 dígitos).', 'error');
+      document.getElementById('sec-pac-tel')?.focus();
+      return;
+    }
+    if (!isValidEmail(email)) {
+      showStatus('Ingresa un correo electrónico válido.', 'error');
+      document.getElementById('sec-pac-email')?.focus();
+      return;
+    }
+    if (!fecha_nacimiento || fecha_nacimiento > getTodayPanamaIso() || fecha_nacimiento < '1900-01-01') {
+      showStatus('La fecha de nacimiento debe ser válida y no puede ser futura.', 'error');
+      document.getElementById('sec-pac-nac')?.focus();
+      return;
+    }
+    if (!isValidEmergencyName(contacto_emergencia_nombre)) {
+      showStatus('El contacto de emergencia solo debe contener letras, espacios y paréntesis.', 'error');
+      document.getElementById('sec-pac-em-nombre')?.focus();
+      return;
+    }
+    if (contacto_emergencia_telefono && !isValidPhone(contacto_emergencia_telefono)) {
+      showStatus('El teléfono de emergencia solo debe contener números, guiones, espacios o +.', 'error');
+      document.getElementById('sec-pac-em-tel')?.focus();
       return;
     }
 
@@ -270,15 +326,17 @@ import data from '../../data/seeds.json';
     const payload = {
       documento_tipo,
       documento_numero,
-      nombres: get('nombres'),
-      apellidos: get('apellidos'),
-      telefono: get('telefono'),
+      nombres,
+      apellidos,
+      telefono,
       email,
       correo: email,
-      fecha_nacimiento: get('fecha_nacimiento'),
+      fecha_nacimiento,
       genero: get('genero'),
       grupo_sanguineo: get('grupo_sanguineo') || 'O+',
-      contacto_emergencia: get('contacto_emergencia')
+      contacto_emergencia_nombre,
+      contacto_emergencia_telefono,
+      password: 'MedPulse2026!'
     };
 
     if (submitBtn) {
@@ -340,6 +398,29 @@ import data from '../../data/seeds.json';
   }
 
   function init() {
+    const docTipoSel = document.getElementById('sec-doc-tipo') as HTMLSelectElement | null;
+    const docNumInput = document.getElementById('sec-doc-numero') as HTMLInputElement | null;
+    const nomInput = document.getElementById('sec-pac-nombres') as HTMLInputElement | null;
+    const apeInput = document.getElementById('sec-pac-apellidos') as HTMLInputElement | null;
+    const telInput = document.getElementById('sec-pac-tel') as HTMLInputElement | null;
+    const nacInput = document.getElementById('sec-pac-nac') as HTMLInputElement | null;
+    const emNomInput = document.getElementById('sec-pac-em-nombre') as HTMLInputElement | null;
+    const emTelInput = document.getElementById('sec-pac-em-tel') as HTMLInputElement | null;
+
+    if (nacInput) nacInput.max = getTodayPanamaIso();
+    bindLiveSanitizer(nomInput, (v) => cleanPersonName(v, 60));
+    bindLiveSanitizer(apeInput, (v) => cleanPersonName(v, 60));
+    bindLiveSanitizer(telInput, (v) => cleanPhone(v, 16));
+    bindLiveSanitizer(docNumInput, (v) => cleanDocumentNumber(v, docTipoSel?.value || 'CEDULA_NACIONAL'));
+    bindLiveSanitizer(emNomInput, (v) => cleanEmergencyName(v, 80));
+    bindLiveSanitizer(emTelInput, (v) => cleanPhone(v, 16));
+    docTipoSel?.addEventListener('change', () => {
+      if (docNumInput) {
+        docNumInput.maxLength = docTipoSel.value === 'PASAPORTE' ? 20 : 15;
+        docNumInput.value = cleanDocumentNumber(docNumInput.value, docTipoSel.value);
+      }
+    });
+
     renderPatients();
     document.getElementById('search-patients-input')?.addEventListener('input', renderPatients);
     document.getElementById('new-patient-form')?.addEventListener('submit', handleSubmit as EventListener);

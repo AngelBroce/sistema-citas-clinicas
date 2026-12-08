@@ -55,16 +55,16 @@ import Layout from '../layouts/Layout.astro';
             </select>
           </label>
           <label>
-            Duración de cita (minutos)
-            <input type="number" id="new-hor-duracion" min="10" max="180" value="30" required />
+            Duración de cita (10–180 min)
+            <input type="text" id="new-hor-duracion" inputmode="numeric" maxlength="3" value="30" required />
           </label>
           <label>
             Hora inicio
-            <input type="time" id="new-hor-inicio" value="08:00" required />
+            <select id="new-hor-inicio" required></select>
           </label>
           <label>
             Hora fin
-            <input type="time" id="new-hor-fin" value="17:00" required />
+            <select id="new-hor-fin" required></select>
           </label>
         </div>
         <div class="ticket-modal-footer">
@@ -78,6 +78,14 @@ import Layout from '../layouts/Layout.astro';
 
 <script>
   import { apiUrl, escapeHtml, getAuthHeaders } from '../data/api';
+  import {
+    bindLiveSanitizer,
+    blockNumericNonDigits,
+    buildQuarterHourOptions,
+    cleanDuration,
+    formatTimeAmPm,
+    isValidDuration
+  } from '../data/validators';
 
   const DIAS: Record<number, string> = {
     0: 'Domingo',
@@ -110,6 +118,8 @@ import Layout from '../layouts/Layout.astro';
   function populateNewModalSelects() {
     const medSel = document.getElementById('new-hor-medico') as HTMLSelectElement | null;
     const roomSel = document.getElementById('new-hor-consultorio') as HTMLSelectElement | null;
+    const iniSel = document.getElementById('new-hor-inicio') as HTMLSelectElement | null;
+    const finSel = document.getElementById('new-hor-fin') as HTMLSelectElement | null;
     if (medSel) {
       medSel.innerHTML = medicos
         .map(m => `<option value="${escapeHtml(m.id)}">Dr(a). ${escapeHtml(m.nombres)} ${escapeHtml(m.apellidos)}</option>`)
@@ -119,6 +129,12 @@ import Layout from '../layouts/Layout.astro';
       roomSel.innerHTML = consultorios
         .map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.nombre)} (${escapeHtml(c.piso)})</option>`)
         .join('');
+    }
+    if (iniSel && !iniSel.options.length) {
+      iniSel.innerHTML = buildQuarterHourOptions('08:00');
+    }
+    if (finSel && !finSel.options.length) {
+      finSel.innerHTML = buildQuarterHourOptions('17:00');
     }
   }
 
@@ -175,18 +191,22 @@ import Layout from '../layouts/Layout.astro';
               </label>
 
               <label>
-                Duración de cita (minutos)
-                <input type="number" name="duracion_cita_min" min="10" max="180" value="${escapeHtml(h.duracion_cita_min)}" required />
+                Duración de cita (10–180 min)
+                <input type="text" name="duracion_cita_min" inputmode="numeric" maxlength="3" value="${escapeHtml(h.duracion_cita_min)}" required />
               </label>
 
               <label>
-                Hora de inicio
-                <input type="time" name="hora_inicio" value="${escapeHtml(String(h.hora_inicio).slice(0, 5))}" required />
+                Hora de inicio (${escapeHtml(formatTimeAmPm(String(h.hora_inicio)))})
+                <select name="hora_inicio" required>
+                  ${buildQuarterHourOptions(String(h.hora_inicio).slice(0, 5))}
+                </select>
               </label>
 
               <label>
-                Hora de fin
-                <input type="time" name="hora_fin" value="${escapeHtml(String(h.hora_fin).slice(0, 5))}" required />
+                Hora de fin (${escapeHtml(formatTimeAmPm(String(h.hora_fin)))})
+                <select name="hora_fin" required>
+                  ${buildQuarterHourOptions(String(h.hora_fin).slice(0, 5))}
+                </select>
               </label>
 
               <label>
@@ -215,6 +235,9 @@ import Layout from '../layouts/Layout.astro';
     container.querySelectorAll('.horario-edit-form').forEach((formEl) => {
       const form = formEl as HTMLFormElement;
       const id = form.dataset.id;
+      const durInput = form.querySelector('input[name="duracion_cita_min"]') as HTMLInputElement | null;
+      bindLiveSanitizer(durInput, cleanDuration);
+      blockNumericNonDigits(durInput, false);
 
       form.querySelector('.btn-reset-horario')?.addEventListener('click', () => {
         renderHorarios();
@@ -224,6 +247,18 @@ import Layout from '../layouts/Layout.astro';
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const fd = new FormData(form);
+        const durVal = Number(fd.get('duracion_cita_min'));
+        const horaIniVal = String(fd.get('hora_inicio') || '').slice(0, 5);
+        const horaFinVal = String(fd.get('hora_fin') || '').slice(0, 5);
+        if (!isValidDuration(durVal)) {
+          showToast('La duración de consulta debe estar entre 10 y 180 minutos.', true);
+          durInput?.focus();
+          return;
+        }
+        if (horaFinVal <= horaIniVal) {
+          showToast('La hora de fin debe ser posterior a la hora de inicio.', true);
+          return;
+        }
         const btn = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
         if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
 
@@ -235,9 +270,9 @@ import Layout from '../layouts/Layout.astro';
               medico_id: String(fd.get('medico_id') || ''),
               consultorio_id: Number(fd.get('consultorio_id')),
               dia_semana: Number(fd.get('dia_semana')),
-              duracion_cita_min: Number(fd.get('duracion_cita_min')),
-              hora_inicio: String(fd.get('hora_inicio') || '').slice(0, 5),
-              hora_fin: String(fd.get('hora_fin') || '').slice(0, 5),
+              duracion_cita_min: durVal,
+              hora_inicio: horaIniVal,
+              hora_fin: horaFinVal,
               esta_activo: String(fd.get('esta_activo')) === 'true'
             })
           });
@@ -302,14 +337,28 @@ import Layout from '../layouts/Layout.astro';
   document.getElementById('btn-cancel-horario-modal')?.addEventListener('click', closeModal);
   modal?.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
 
+  const newDurInput = document.getElementById('new-hor-duracion') as HTMLInputElement | null;
+  bindLiveSanitizer(newDurInput, cleanDuration);
+  blockNumericNonDigits(newDurInput, false);
+
   document.getElementById('new-horario-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const medico_id = (document.getElementById('new-hor-medico') as HTMLSelectElement).value;
     const consultorio_id = Number((document.getElementById('new-hor-consultorio') as HTMLSelectElement).value);
     const dia_semana = Number((document.getElementById('new-hor-dia') as HTMLSelectElement).value);
     const duracion_cita_min = Number((document.getElementById('new-hor-duracion') as HTMLInputElement).value);
-    const hora_inicio = (document.getElementById('new-hor-inicio') as HTMLInputElement).value.slice(0, 5);
-    const hora_fin = (document.getElementById('new-hor-fin') as HTMLInputElement).value.slice(0, 5);
+    const hora_inicio = (document.getElementById('new-hor-inicio') as HTMLSelectElement).value.slice(0, 5);
+    const hora_fin = (document.getElementById('new-hor-fin') as HTMLSelectElement).value.slice(0, 5);
+
+    if (!isValidDuration(duracion_cita_min)) {
+      showToast('La duración de consulta debe estar entre 10 y 180 minutos.', true);
+      newDurInput?.focus();
+      return;
+    }
+    if (hora_fin <= hora_inicio) {
+      showToast('La hora de fin debe ser posterior a la hora de inicio.', true);
+      return;
+    }
 
     const resp = await fetch(apiUrl('/api/catalogos/horarios'), {
       method: 'POST',

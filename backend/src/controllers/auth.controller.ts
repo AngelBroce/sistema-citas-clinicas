@@ -3,7 +3,18 @@ import { v4 as uuidv4 } from 'uuid';
 import { RolId } from '../types/index.js';
 import { pool } from '../config/db.js';
 import { firmarToken } from '../middlewares/auth.middleware.js';
-import { hashPassword, isUuid, sanitizeText, verifyPassword } from '../utils/security.js';
+import {
+  hashPassword,
+  isUuid,
+  isValidBirthDate,
+  isValidEmail,
+  isValidEmergencyName,
+  isValidPanamaDocument,
+  isValidPersonName,
+  isValidPhone,
+  sanitizeText,
+  verifyPassword
+} from '../utils/security.js';
 
 export interface UsuarioPerfil {
   id: string;
@@ -261,8 +272,10 @@ export class AuthController {
         telefono = '+507 6000-0000',
         fecha_nacimiento = '1995-01-01',
         fechaNacimiento,
-        genero = 'OTRO',
-        grupo_sanguineo = 'O+'
+        genero = 'MASCULINO',
+        grupo_sanguineo = 'O+',
+        contacto_emergencia_nombre = '',
+        contacto_emergencia_telefono = ''
       } = req.body || {};
 
       const pNombre = sanitizeText(primer_nombre || primerNombre, 60);
@@ -275,15 +288,42 @@ export class AuthController {
       const emailNormalized = sanitizeText(email || correo, 255).toLowerCase();
       const fNacimientoFinal = sanitizeText(fecha_nacimiento || fechaNacimiento || '1995-01-01', 20) || '1995-01-01';
       const telefonoFinal = sanitizeText(telefono || '+507 6000-0000', 25);
+      const contactoNomFinal = sanitizeText(contacto_emergencia_nombre, 100);
+      const contactoTelFinal = sanitizeText(contacto_emergencia_telefono, 25);
+      const docTipoFinal = sanitizeText(documento_tipo || documentoTipo || 'CEDULA_NACIONAL', 30);
       const pwdPlain = String(password || '');
 
-      if (!emailNormalized || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNormalized)) {
+      if (!emailNormalized || !isValidEmail(emailNormalized)) {
         return res.status(400).json({ ok: false, error: 'Ingresa un correo electrónico válido.' });
       }
-      if (!nombresFinal || !apellidosFinal) {
+      if (!nombresFinal || !apellidosFinal || !isValidPersonName(nombresFinal) || !isValidPersonName(apellidosFinal)) {
         return res.status(400).json({
           ok: false,
-          error: 'Campos obligatorios faltantes: primer nombre y primer apellido.'
+          error: 'Nombres y apellidos son obligatorios y solo deben contener letras y espacios.'
+        });
+      }
+      if (!isValidPhone(telefonoFinal)) {
+        return res.status(400).json({
+          ok: false,
+          error: 'El teléfono móvil debe contener solo números, espacios, guiones o prefijo +.'
+        });
+      }
+      if (!isValidBirthDate(fNacimientoFinal)) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Ingresa una fecha de nacimiento válida (no puede ser futura).'
+        });
+      }
+      if (!isValidEmergencyName(contactoNomFinal)) {
+        return res.status(400).json({
+          ok: false,
+          error: 'El nombre del contacto de emergencia solo debe contener letras, espacios y paréntesis.'
+        });
+      }
+      if (contactoTelFinal && !isValidPhone(contactoTelFinal)) {
+        return res.status(400).json({
+          ok: false,
+          error: 'El teléfono de emergencia solo debe contener números, guiones o prefijo +.'
         });
       }
       if (!pwdPlain || pwdPlain.length < 6) {
@@ -300,8 +340,14 @@ export class AuthController {
 
       if (!docFinal && prefijo && tomo && asiento) {
         docFinal = `${prefijo}-${tomo}-${asiento}`;
-      } else if (!docFinal) {
-        docFinal = `8-${Date.now().toString().slice(-4)}-${Math.floor(10000 + Math.random() * 89999)}`;
+      }
+      if (!docFinal || !isValidPanamaDocument(docTipoFinal, docFinal)) {
+        return res.status(400).json({
+          ok: false,
+          error: docTipoFinal === 'PASAPORTE'
+            ? 'El pasaporte debe tener entre 5 y 20 caracteres alfanuméricos.'
+            : 'La cédula panameña debe cumplir el formato Prefijo-Tomo-Asiento (ej. 8-1234-56789).'
+        });
       }
 
       if (USUARIOS_REGISTRADOS[emailNormalized] && !isDbEnabled()) {
@@ -315,9 +361,9 @@ export class AuthController {
       const pacienteId = uuidv4();
       const passwordHashed = hashPassword(pwdPlain);
       const iniciales = ((nombresFinal[0] || 'P') + (apellidosFinal[0] || 'R')).toUpperCase();
-      const generoValido = ['MASCULINO', 'FEMENINO', 'OTRO'].includes(String(genero).toUpperCase())
+      const generoValido = ['MASCULINO', 'FEMENINO'].includes(String(genero).toUpperCase())
         ? String(genero).toUpperCase()
-        : 'OTRO';
+        : 'MASCULINO';
 
       if (isDbEnabled()) {
         const client = await pool.connect();
@@ -333,12 +379,13 @@ export class AuthController {
           await client.query(
             `INSERT INTO public.pacientes (
               id, usuario_id, documento_tipo, documento_numero, nombres, apellidos,
-              fecha_nacimiento, genero, telefono, email, grupo_sanguineo
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+              fecha_nacimiento, genero, telefono, email, grupo_sanguineo,
+              contacto_emergencia_nombre, contacto_emergencia_telefono
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
             [
               pacienteId,
               usuarioId,
-              sanitizeText(documento_tipo || documentoTipo || 'CEDULA_NACIONAL', 30),
+              docTipoFinal,
               docFinal,
               nombresFinal,
               apellidosFinal,
@@ -346,7 +393,9 @@ export class AuthController {
               generoValido,
               telefonoFinal,
               emailNormalized,
-              sanitizeText(grupo_sanguineo || 'O+', 10)
+              sanitizeText(grupo_sanguineo || 'O+', 10),
+              contactoNomFinal || null,
+              contactoTelFinal || null
             ]
           );
 
@@ -665,7 +714,7 @@ export class AuthController {
       100
     );
     const docTipo = sanitizeText(body.documento_tipo || 'CEDULA_NACIONAL', 30);
-    const docNumero = sanitizeText(body.documento_numero, 30);
+    const docNumero = sanitizeText(body.documento_numero, 30).toUpperCase();
     const telefono = sanitizeText(body.telefono, 25);
     const fechaNac = sanitizeText(body.fecha_nacimiento || '1995-01-01', 20);
     const direccion = sanitizeText(body.direccion || '', 300);
@@ -678,6 +727,44 @@ export class AuthController {
       return res.status(400).json({
         ok: false,
         error: 'Nombres, apellidos, documento y teléfono son obligatorios.'
+      });
+    }
+    if (!isValidPersonName(nombres) || !isValidPersonName(apellidos)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Los nombres y apellidos solo deben contener letras y espacios.'
+      });
+    }
+    if (!isValidPanamaDocument(docTipo, docNumero)) {
+      return res.status(400).json({
+        ok: false,
+        error: docTipo === 'PASAPORTE'
+          ? 'El pasaporte debe tener entre 5 y 20 caracteres alfanuméricos.'
+          : 'La cédula panameña debe seguir el formato Prefijo-Tomo-Asiento (ej. 8-1234-56789).'
+      });
+    }
+    if (!isValidPhone(telefono)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El teléfono celular solo debe contener números, guiones, espacios o + (7-15 dígitos).'
+      });
+    }
+    if (fechaNac && !isValidBirthDate(fechaNac)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Fecha de nacimiento inválida (no puede ser futura).'
+      });
+    }
+    if (!isValidEmergencyName(contactoNom)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El contacto de emergencia solo debe contener letras, espacios y paréntesis.'
+      });
+    }
+    if (contactoTel && !isValidPhone(contactoTel)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El teléfono de emergencia solo debe contener números, guiones o prefijo +.'
       });
     }
 
@@ -802,9 +889,19 @@ export class AuthController {
   public static async guardarUsuarioAdmin(req: Request, res: Response) {
     const { email, nombre, rol_id = 'PACIENTE', telefono = '+507 6000-0000', password, esta_activo = true } = req.body || {};
     const emailClean = sanitizeText(email, 255).toLowerCase();
-    const nombreClean = sanitizeText(nombre, 160);
+    const nombreClean = sanitizeText(nombre, 160).replace(/^Dr\(a\)\.\s*/i, '');
+    const telefonoClean = sanitizeText(telefono, 25);
     if (!emailClean || !nombreClean) {
       return res.status(400).json({ ok: false, error: 'Nombre y correo son obligatorios.' });
+    }
+    if (!isValidPersonName(nombreClean)) {
+      return res.status(400).json({ ok: false, error: 'El nombre completo solo debe contener letras y espacios.' });
+    }
+    if (!isValidEmail(emailClean)) {
+      return res.status(400).json({ ok: false, error: 'Formato de correo electrónico inválido.' });
+    }
+    if (telefonoClean && !isValidPhone(telefonoClean)) {
+      return res.status(400).json({ ok: false, error: 'El teléfono solo debe contener números, guiones, espacios o prefijo +.' });
     }
 
     const rolValido = (['ADMINISTRADOR', 'RECEPCIONISTA', 'MEDICO', 'PACIENTE'].includes(rol_id) ? rol_id : 'PACIENTE') as RolId;
@@ -818,15 +915,61 @@ export class AuthController {
         await client.query('BEGIN');
         const userId = uuidv4();
         const pwdHash = hashPassword(String(password || 'MedPulse2026!'));
-        const existing = await client.query('SELECT id FROM public.usuarios WHERE LOWER(email) = $1 LIMIT 1', [emailClean]);
+        const existing = await client.query(
+          'SELECT id, rol_id, esta_activo FROM public.usuarios WHERE LOWER(email) = $1 LIMIT 1',
+          [emailClean]
+        );
 
         let finalId = userId;
         if (existing.rows.length > 0) {
-          finalId = existing.rows[0].id;
+          const curUser = existing.rows[0];
+          finalId = curUser.id;
+          const esSelf = req.authUser?.sub === curUser.id || req.authUser?.email?.toLowerCase() === emailClean;
+          if (esSelf && curUser.rol_id === 'ADMINISTRADOR' && (rolValido !== 'ADMINISTRADOR' || !Boolean(esta_activo))) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({
+              ok: false,
+              error: 'Por seguridad, no puedes quitar tu propio rol de Administrador ni desactivar tu propia cuenta.'
+            });
+          }
+          if (curUser.rol_id === 'ADMINISTRADOR' && (rolValido !== 'ADMINISTRADOR' || !Boolean(esta_activo))) {
+            const otherAdmins = await client.query(
+              `SELECT COUNT(*)::int AS total FROM public.usuarios WHERE rol_id = 'ADMINISTRADOR' AND esta_activo = TRUE AND id <> $1`,
+              [curUser.id]
+            );
+            if (Number(otherAdmins.rows[0]?.total || 0) === 0) {
+              await client.query('ROLLBACK');
+              return res.status(400).json({
+                ok: false,
+                error: 'Debe permanecer al menos un Administrador activo en el sistema.'
+              });
+            }
+          }
           await client.query(
             'UPDATE public.usuarios SET rol_id = $1, esta_activo = $2 WHERE id = $3',
             [rolValido, Boolean(esta_activo), finalId]
           );
+          if (curUser.rol_id === 'ADMINISTRADOR') {
+            await client.query(
+              'UPDATE public.administradores SET nombres = $1, apellidos = $2, telefono = COALESCE(NULLIF($3, \'\'), telefono) WHERE id = $4',
+              [nombres, apellidos, telefonoClean, finalId]
+            );
+          } else if (curUser.rol_id === 'MEDICO') {
+            await client.query(
+              'UPDATE public.medicos SET nombres = $1, apellidos = $2, telefono = COALESCE(NULLIF($3, \'\'), telefono) WHERE id = $4',
+              [nombres, apellidos, telefonoClean, finalId]
+            );
+          } else if (curUser.rol_id === 'RECEPCIONISTA') {
+            await client.query(
+              'UPDATE public.recepcionistas SET nombres = $1, apellidos = $2, telefono = COALESCE(NULLIF($3, \'\'), telefono) WHERE id = $4',
+              [nombres, apellidos, telefonoClean, finalId]
+            );
+          } else if (curUser.rol_id === 'PACIENTE') {
+            await client.query(
+              'UPDATE public.pacientes SET nombres = $1, apellidos = $2, telefono = COALESCE(NULLIF($3, \'\'), telefono) WHERE usuario_id = $4',
+              [nombres, apellidos, telefonoClean, finalId]
+            );
+          }
         } else {
           await client.query(
             'INSERT INTO public.usuarios (id, email, password_hash, rol_id, esta_activo) VALUES ($1, $2, $3, $4, $5)',

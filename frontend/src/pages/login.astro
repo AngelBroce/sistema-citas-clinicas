@@ -141,18 +141,6 @@ import "../styles/global.css";
         align-items: start;
       }
 
-      .quick-role-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-      }
-
-      .quick-role-btn {
-        min-width: 0;
-        max-width: 100%;
-        overflow-wrap: anywhere;
-      }
-
       label {
         display: flex;
         flex-direction: column;
@@ -312,12 +300,6 @@ import "../styles/global.css";
           gap: 6px;
         }
       }
-
-      @media (max-width: 480px) {
-        .quick-role-grid {
-          grid-template-columns: minmax(0, 1fr);
-        }
-      }
     </style>
   </head>
   <body>
@@ -421,36 +403,6 @@ import "../styles/global.css";
             >
               Ingresar al Portal Clínico →
             </button>
-
-            <!-- Cuentas Permanentes de Prueba en Supabase -->
-            <div style="margin-top: 12px; padding: 14px; background: #090e17; border: 1px solid #263342; border-radius: 12px;">
-              <span style="display: block; font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; text-align: center;">
-                ⚡ Acceso Rápido · Cuentas Permanentes de Prueba
-              </span>
-              <p style="margin: 0 0 10px 0; font-size: 11px; color: #64748b; text-align: center;">
-                Contraseña compartida: <code style="color: #34d399; font-weight: 700;">MedPulse2026!</code>
-              </p>
-              <div class="quick-role-grid">
-                <button type="button" class="quick-role-btn" data-email="admin@medpulse.clinic" style="padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(139, 92, 246, 0.45); background: rgba(139, 92, 246, 0.14); color: #ddd6fe; font-size: 12px; font-weight: 700; cursor: pointer;">
-                  🛡️ Admin<br/><small style="font-weight:400;opacity:0.85;">admin@medpulse.clinic</small>
-                </button>
-                <button type="button" class="quick-role-btn" data-email="recepcion@medpulse.clinic" style="padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.14); color: #fde68a; font-size: 12px; font-weight: 700; cursor: pointer;">
-                  🗂️ Secretaria<br/><small style="font-weight:400;opacity:0.85;">recepcion@medpulse.clinic</small>
-                </button>
-                <button type="button" class="quick-role-btn" data-email="dr.mendoza@gmail.com" style="padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(6, 182, 212, 0.45); background: rgba(6, 182, 212, 0.14); color: #a5f3fc; font-size: 12px; font-weight: 700; cursor: pointer;">
-                  🩺 Dr. Mendoza<br/><small style="font-weight:400;opacity:0.85;">dr.mendoza@gmail.com</small>
-                </button>
-                <button type="button" class="quick-role-btn" data-email="dra.silva@gmail.com" style="padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.12); color: #bae6fd; font-size: 12px; font-weight: 700; cursor: pointer;">
-                  🩺 Dra. Silva<br/><small style="font-weight:400;opacity:0.85;">dra.silva@gmail.com</small>
-                </button>
-                <button type="button" class="quick-role-btn" data-email="juan.perez@gmail.com" style="padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.14); color: #a7f3d0; font-size: 12px; font-weight: 700; cursor: pointer;">
-                  👤 Juan Pérez<br/><small style="font-weight:400;opacity:0.85;">juan.perez@gmail.com</small>
-                </button>
-                <button type="button" class="quick-role-btn" data-email="maria.gomez@gmail.com" style="padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.12); color: #d1fae5; font-size: 12px; font-weight: 700; cursor: pointer;">
-                  👤 María Gómez<br/><small style="font-weight:400;opacity:0.85;">maria.gomez@gmail.com</small>
-                </button>
-              </div>
-            </div>
 
             <div
               style="text-align: center; margin-top: 10px; font-size: 13px; color: #94a3b8;"
@@ -1161,19 +1113,6 @@ import "../styles/global.css";
 
       // Iniciar preview
       updateCedulaPreview();
-
-      // Botones de acceso rápido en 1 clic por rol (cuentas permanentes con contraseña MedPulse2026!)
-      document.querySelectorAll(".quick-role-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const emailTarget = (btn as HTMLElement).dataset.email || "";
-          const emailInput = document.getElementById("login-email") as HTMLInputElement | null;
-          const passInput = document.getElementById("login-password") as HTMLInputElement | null;
-          const loginForm = document.getElementById("login-form") as HTMLFormElement | null;
-          if (emailInput) emailInput.value = emailTarget;
-          if (passInput) passInput.value = "MedPulse2026!";
-          loginForm?.requestSubmit();
-        });
-      });
 
       // ==========================================
       // HANDLER 1: INICIAR SESIÓN (AUTENTICACIÓN REAL)

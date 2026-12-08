@@ -36,15 +36,15 @@ import Layout from '../layouts/Layout.astro';
         <div class="ticket-modal-body" style="display: grid; gap: 14px;">
           <label>
             Nombre de la especialidad
-            <input type="text" id="new-esp-nombre" placeholder="Ej. Neurología Clínica" required />
+            <input type="text" id="new-esp-nombre" placeholder="Ej. Neurología Clínica" maxlength="80" required />
           </label>
           <label>
-            Duración estimada por consulta (minutos)
-            <input type="number" id="new-esp-duracion" min="10" max="180" value="30" required />
+            Duración estimada por consulta (10–180 min)
+            <input type="text" id="new-esp-duracion" inputmode="numeric" maxlength="3" value="30" required />
           </label>
           <label>
             Descripción clínica
-            <textarea id="new-esp-desc" rows="3" placeholder="Servicios y procedimientos que cubre la especialidad..."></textarea>
+            <textarea id="new-esp-desc" rows="3" maxlength="300" placeholder="Servicios y procedimientos que cubre la especialidad..."></textarea>
           </label>
         </div>
         <div class="ticket-modal-footer">
@@ -58,6 +58,14 @@ import Layout from '../layouts/Layout.astro';
 
 <script>
   import { apiUrl, escapeHtml, getAuthHeaders } from '../data/api';
+  import {
+    bindLiveSanitizer,
+    blockNumericNonDigits,
+    cleanDuration,
+    cleanSpecialtyName,
+    isValidDuration,
+    isValidSpecialtyName
+  } from '../data/validators';
 
   let especialidades: any[] = [];
 
@@ -112,11 +120,11 @@ import Layout from '../layouts/Layout.astro';
             <div class="form-grid">
               <label>
                 Nombre
-                <input type="text" name="nombre" value="${escapeHtml(e.nombre)}" required />
+                <input type="text" name="nombre" value="${escapeHtml(e.nombre)}" maxlength="80" required />
               </label>
               <label>
-                Duración base (minutos)
-                <input type="number" name="duracion_estimada_min" min="10" max="180" value="${escapeHtml(e.duracion_estimada_min)}" required />
+                Duración base (10–180 min)
+                <input type="text" name="duracion_estimada_min" inputmode="numeric" maxlength="3" value="${escapeHtml(e.duracion_estimada_min)}" required />
               </label>
               <label>
                 Estado
@@ -147,6 +155,11 @@ import Layout from '../layouts/Layout.astro';
       const form = formEl as HTMLFormElement;
       const id = form.dataset.id;
       const medCount = Number(form.dataset.medCount || 0);
+      const nomInput = form.querySelector('input[name="nombre"]') as HTMLInputElement | null;
+      const durInput = form.querySelector('input[name="duracion_estimada_min"]') as HTMLInputElement | null;
+      bindLiveSanitizer(nomInput, cleanSpecialtyName);
+      bindLiveSanitizer(durInput, cleanDuration);
+      blockNumericNonDigits(durInput, false);
 
       form.querySelector('.btn-reset-esp')?.addEventListener('click', () => {
         renderEspecialidades();
@@ -157,6 +170,19 @@ import Layout from '../layouts/Layout.astro';
         ev.preventDefault();
         const fd = new FormData(form);
         const wantActive = String(fd.get('esta_activa')) === 'true';
+        const nombreVal = String(fd.get('nombre') || '').trim();
+        const durVal = Number(fd.get('duracion_estimada_min'));
+
+        if (!isValidSpecialtyName(nombreVal)) {
+          showToast('El nombre de la especialidad solo debe contener letras y espacios.', true);
+          nomInput?.focus();
+          return;
+        }
+        if (!isValidDuration(durVal)) {
+          showToast('La duración de la especialidad debe estar entre 10 y 180 minutos.', true);
+          durInput?.focus();
+          return;
+        }
 
         if (wantActive && medCount === 0) {
           showToast('No puedes activar esta especialidad hasta agregar al menos un médico de la misma.', true);
@@ -218,11 +244,28 @@ import Layout from '../layouts/Layout.astro';
   document.getElementById('btn-cancel-esp-modal')?.addEventListener('click', closeModal);
   modal?.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
 
+  const newEspNom = document.getElementById('new-esp-nombre') as HTMLInputElement | null;
+  const newEspDur = document.getElementById('new-esp-duracion') as HTMLInputElement | null;
+  bindLiveSanitizer(newEspNom, cleanSpecialtyName);
+  bindLiveSanitizer(newEspDur, cleanDuration);
+  blockNumericNonDigits(newEspDur, false);
+
   document.getElementById('new-esp-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const nombre = (document.getElementById('new-esp-nombre') as HTMLInputElement).value.trim();
     const duracion_estimada_min = Number((document.getElementById('new-esp-duracion') as HTMLInputElement).value);
     const descripcion = (document.getElementById('new-esp-desc') as HTMLTextAreaElement).value.trim();
+
+    if (!isValidSpecialtyName(nombre)) {
+      showToast('El nombre de la especialidad solo debe contener letras y espacios.', true);
+      newEspNom?.focus();
+      return;
+    }
+    if (!isValidDuration(duracion_estimada_min)) {
+      showToast('La duración estimada debe estar entre 10 y 180 minutos.', true);
+      newEspDur?.focus();
+      return;
+    }
 
     const resp = await fetch(apiUrl('/api/catalogos/especialidades'), {
       method: 'POST',

@@ -243,12 +243,12 @@ const totalPacientes = userList.filter(u => u.rol_id === 'PACIENTE').length;
         <div style="display: grid; gap: 14px;">
           <label>
             <span style="font-size: 13px; font-weight: 600; display: block; margin-bottom: 4px;">Nombre completo / Titular</span>
-            <input type="text" id="modal-user-name" required placeholder="Ej. Dr. Mario Ramos" style="background: #090e17; border: 1px solid #263342; border-radius: 8px; padding: 10px 14px; width: 100%; font-size: 14px;" />
+            <input type="text" id="modal-user-name" required maxlength="80" placeholder="Ej. Mario Ramos" style="background: #090e17; border: 1px solid #263342; border-radius: 8px; padding: 10px 14px; width: 100%; font-size: 14px;" />
           </label>
 
           <label>
             <span style="font-size: 13px; font-weight: 600; display: block; margin-bottom: 4px;">Correo electrónico (Acceso Gmail / Clínico)</span>
-            <input type="email" id="modal-user-email" required placeholder="usuario@clinica.com" style="background: #090e17; border: 1px solid #263342; border-radius: 8px; padding: 10px 14px; width: 100%; font-size: 14px;" />
+            <input type="email" id="modal-user-email" required maxlength="120" placeholder="usuario@clinica.com" style="background: #090e17; border: 1px solid #263342; border-radius: 8px; padding: 10px 14px; width: 100%; font-size: 14px;" />
           </label>
 
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
@@ -264,8 +264,12 @@ const totalPacientes = userList.filter(u => u.rol_id === 'PACIENTE').length;
 
             <label>
               <span style="font-size: 13px; font-weight: 600; display: block; margin-bottom: 4px;">Teléfono de Contacto</span>
-              <input type="tel" id="modal-user-phone" placeholder="+507 6598-2118" style="background: #090e17; border: 1px solid #263342; border-radius: 8px; padding: 10px 14px; width: 100%; font-size: 14px;" />
+              <input type="tel" id="modal-user-phone" maxlength="16" placeholder="+507 6598-2118" style="background: #090e17; border: 1px solid #263342; border-radius: 8px; padding: 10px 14px; width: 100%; font-size: 14px;" />
             </label>
+          </div>
+
+          <div id="admin-role-lock-notice" style="display: none; padding: 10px 12px; border-radius: 8px; background: rgba(139, 92, 246, 0.14); border: 1px solid rgba(139, 92, 246, 0.45); color: #ddd6fe; font-size: 12px; line-height: 1.4;">
+            🔒 Por seguridad, no puedes quitarte tu propio rol de <strong>Administrador</strong> ni desactivar tu cuenta activa.
           </div>
 
           <label>
@@ -316,6 +320,16 @@ const totalPacientes = userList.filter(u => u.rol_id === 'PACIENTE').length;
 </style>
 
 <script>
+  import { apiUrl, escapeHtml, getAuthHeaders, getSession } from '../data/api';
+  import {
+    bindLiveSanitizer,
+    cleanPersonName,
+    cleanPhone,
+    isValidEmail,
+    isValidPersonName,
+    isValidPhone
+  } from '../data/validators';
+
   function initUserManagement() {
     const searchInput = document.getElementById('search-users-input') as HTMLInputElement | null;
     const filterTabs = document.querySelectorAll('.role-filter-tab');
@@ -332,8 +346,47 @@ const totalPacientes = userList.filter(u => u.rol_id === 'PACIENTE').length;
     const modalUserEmail = document.getElementById('modal-user-email') as HTMLInputElement | null;
     const modalUserRole = document.getElementById('modal-user-role') as HTMLSelectElement | null;
     const modalUserPhone = document.getElementById('modal-user-phone') as HTMLInputElement | null;
+    const modalStatusSelect = document.getElementById('modal-user-status') as HTMLSelectElement | null;
+    const roleLockNotice = document.getElementById('admin-role-lock-notice');
+
+    bindLiveSanitizer(modalUserName, (v) => cleanPersonName(v, 80));
+    bindLiveSanitizer(modalUserPhone, (v) => cleanPhone(v, 16));
 
     let currentRoleFilter = 'ALL';
+    let activeAdminCount = 1;
+    const activeSession = getSession();
+
+    function applyAdminRoleProtection(targetId: string, targetEmail: string, targetRole: string) {
+      const isSelfAdmin =
+        targetRole === 'ADMINISTRADOR' &&
+        (
+          (targetId && activeSession?.usuario?.id === targetId) ||
+          (targetEmail && activeSession?.usuario?.email?.toLowerCase() === targetEmail.toLowerCase()) ||
+          activeAdminCount <= 1
+        );
+      if (modalUserRole) modalUserRole.disabled = isSelfAdmin;
+      if (modalStatusSelect) modalStatusSelect.disabled = isSelfAdmin;
+      if (roleLockNotice) roleLockNotice.style.display = isSelfAdmin ? 'block' : 'none';
+    }
+
+    function openEditUserModal(btnEl: HTMLElement) {
+      if (!modal) return;
+      const uid = btnEl.dataset.userId || '';
+      const rawName = (btnEl.dataset.userName || '').replace(/^Dr\(a\)\.\s*/i, '');
+      const uEmail = btnEl.dataset.userEmail || '';
+      const uRole = btnEl.dataset.userRole || 'PACIENTE';
+      const uPhone = btnEl.dataset.userPhone || '';
+      const uActive = btnEl.dataset.userActive || 'true';
+      if (modalTitle) modalTitle.textContent = 'Editar Credenciales de Usuario';
+      if (modalUserId) modalUserId.value = uid;
+      if (modalUserName) modalUserName.value = cleanPersonName(rawName, 80);
+      if (modalUserEmail) modalUserEmail.value = uEmail;
+      if (modalUserRole) modalUserRole.value = uRole;
+      if (modalUserPhone) modalUserPhone.value = uPhone === '-' ? '' : uPhone;
+      if (modalStatusSelect) modalStatusSelect.value = uActive;
+      applyAdminRoleProtection(uid, uEmail, uRole);
+      modal.style.display = 'flex';
+    }
 
     function applyFilters() {
       const query = searchInput ? searchInput.value.toLowerCase().trim() : '';
@@ -379,23 +432,15 @@ const totalPacientes = userList.filter(u => u.rol_id === 'PACIENTE').length;
       if (modalUserName) modalUserName.value = '';
       if (modalUserEmail) modalUserEmail.value = '';
       if (modalUserRole) modalUserRole.value = 'PACIENTE';
-      if (modalUserPhone) modalUserPhone.value = '';
+      if (modalUserPhone) modalUserPhone.value = '+507 6';
+      if (modalStatusSelect) modalStatusSelect.value = 'true';
+      applyAdminRoleProtection('', '', 'PACIENTE');
       modal.style.display = 'flex';
     });
 
     // Abrir modal para editar
     document.querySelectorAll('.btn-edit-user').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (!modal) return;
-        const b = btn as HTMLElement;
-        if (modalTitle) modalTitle.textContent = 'Editar Credenciales de Usuario';
-        if (modalUserId) modalUserId.value = b.dataset.userId || '';
-        if (modalUserName) modalUserName.value = b.dataset.userName || '';
-        if (modalUserEmail) modalUserEmail.value = b.dataset.userEmail || '';
-        if (modalUserRole) modalUserRole.value = b.dataset.userRole || 'PACIENTE';
-        if (modalUserPhone) modalUserPhone.value = b.dataset.userPhone || '';
-        modal.style.display = 'flex';
-      });
+      btn.addEventListener('click', () => openEditUserModal(btn as HTMLElement));
     });
 
     const closeModal = () => {
@@ -408,10 +453,21 @@ const totalPacientes = userList.filter(u => u.rol_id === 'PACIENTE').length;
       if (e.target === modal) closeModal();
     });
 
-    const modalStatusSelect = document.getElementById('modal-user-status') as HTMLSelectElement | null;
+    function showToastMsg(msg: string, isError = false) {
+      const toast = document.getElementById('toast');
+      if (!toast) return;
+      toast.textContent = msg;
+      toast.style.background = isError ? '#7f1d1d' : '';
+      toast.style.color = isError ? '#fecaca' : '';
+      toast.style.display = 'block';
+      setTimeout(() => {
+        toast.style.display = 'none';
+        toast.style.background = '';
+        toast.style.color = '';
+      }, 3800);
+    }
 
     async function cargarUsuariosSupabase() {
-      const { apiUrl, escapeHtml, getAuthHeaders } = await import('../data/api');
       try {
         const resp = await fetch(apiUrl('/api/auth/usuarios'), { headers: getAuthHeaders() });
         const json = await resp.json();
@@ -419,6 +475,7 @@ const totalPacientes = userList.filter(u => u.rol_id === 'PACIENTE').length;
         const totalEl = document.getElementById('stat-total-users');
         if (!resp.ok || !Array.isArray(json?.data) || !tbody) return;
 
+        activeAdminCount = json.data.filter((u: any) => u.rol_id === 'ADMINISTRADOR' && u.esta_activo !== false).length;
         if (totalEl) totalEl.textContent = String(json.data.length);
 
         const roleBadges: Record<string, string> = {
@@ -454,18 +511,7 @@ const totalPacientes = userList.filter(u => u.rol_id === 'PACIENTE').length;
         }).join('');
 
         tbody.querySelectorAll('.btn-edit-user').forEach(btn => {
-          btn.addEventListener('click', () => {
-            if (!modal) return;
-            const b = btn as HTMLElement;
-            if (modalTitle) modalTitle.textContent = 'Editar Credenciales de Usuario';
-            if (modalUserId) modalUserId.value = b.dataset.userId || '';
-            if (modalUserName) modalUserName.value = b.dataset.userName || '';
-            if (modalUserEmail) modalUserEmail.value = b.dataset.userEmail || '';
-            if (modalUserRole) modalUserRole.value = b.dataset.userRole || 'PACIENTE';
-            if (modalUserPhone) modalUserPhone.value = b.dataset.userPhone || '';
-            if (modalStatusSelect) modalStatusSelect.value = b.dataset.userActive || 'true';
-            modal.style.display = 'flex';
-          });
+          btn.addEventListener('click', () => openEditUserModal(btn as HTMLElement));
         });
 
         applyFilters();
@@ -474,42 +520,44 @@ const totalPacientes = userList.filter(u => u.rol_id === 'PACIENTE').length;
 
     userForm?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const { apiUrl, getAuthHeaders } = await import('../data/api');
-      const toast = document.getElementById('toast');
-      const nombre = modalUserName?.value.trim() || 'Usuario';
+      const nombre = modalUserName?.value.trim() || '';
       const email = modalUserEmail?.value.trim().toLowerCase() || '';
       const rol_id = modalUserRole?.value || 'PACIENTE';
-      const telefono = modalUserPhone?.value.trim() || '+507 6598-2118';
+      const telefono = modalUserPhone?.value.trim() || '';
       const esta_activo = modalStatusSelect?.value !== 'false';
+
+      if (!isValidPersonName(nombre)) {
+        showToastMsg('El nombre completo solo debe contener letras y espacios.', true);
+        modalUserName?.focus();
+        return;
+      }
+      if (!isValidEmail(email)) {
+        showToastMsg('Ingresa un correo electrónico válido.', true);
+        modalUserEmail?.focus();
+        return;
+      }
+      if (telefono && !isValidPhone(telefono)) {
+        showToastMsg('El teléfono solo debe contener números, guiones, espacios o +.', true);
+        modalUserPhone?.focus();
+        return;
+      }
 
       try {
         const resp = await fetch(apiUrl('/api/auth/usuarios'), {
           method: 'POST',
           headers: getAuthHeaders(),
-          body: JSON.stringify({ nombre, email, rol_id, telefono, esta_activo })
+          body: JSON.stringify({ nombre, email, rol_id, telefono: telefono || '+507 6000-0000', esta_activo })
         });
         const json = await resp.json().catch(() => ({}));
         if (!resp.ok || !json?.ok) {
-          if (toast) {
-            toast.textContent = json?.error || 'Error guardando usuario en Supabase.';
-            toast.style.display = 'block';
-            setTimeout(() => { if (toast) toast.style.display = 'none'; }, 3500);
-          }
+          showToastMsg(json?.error || 'Error guardando usuario en Supabase.', true);
           return;
         }
         closeModal();
         await cargarUsuariosSupabase();
-        if (toast) {
-          toast.textContent = `✓ Usuario "${nombre}" guardado en Supabase.`;
-          toast.style.display = 'block';
-          setTimeout(() => { if (toast) toast.style.display = 'none'; }, 3500);
-        }
+        showToastMsg(`✓ Usuario "${nombre}" guardado en Supabase.`);
       } catch {
-        if (toast) {
-          toast.textContent = 'Error de conexión al guardar usuario.';
-          toast.style.display = 'block';
-          setTimeout(() => { if (toast) toast.style.display = 'none'; }, 3500);
-        }
+        showToastMsg('Error de conexión al guardar usuario.', true);
       }
     });
 

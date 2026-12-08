@@ -1,6 +1,18 @@
 import { Request, Response } from 'express';
 import { pool } from '../config/db.js';
-import { hashPassword, isUuid, sanitizeText } from '../utils/security.js';
+import {
+  hashPassword,
+  isUuid,
+  isValidColegiatura,
+  isValidEmail,
+  isValidFloor,
+  isValidPersonName,
+  isValidPhone,
+  isValidRoomName,
+  isValidSedeName,
+  isValidSpecialtyName,
+  sanitizeText
+} from '../utils/security.js';
 import { CitasController } from './citas.controller.js';
 
 function toMinutes(hhmm: string): number {
@@ -190,8 +202,11 @@ export class CatalogosController {
       if (!nombre) {
         return res.status(400).json({ ok: false, error: 'El nombre de la especialidad es obligatorio.' });
       }
-      if (!Number.isFinite(duracion) || duracion < 10 || duracion > 180) {
-        return res.status(400).json({ ok: false, error: 'La duración estimada debe estar entre 10 y 180 minutos.' });
+      if (!isValidSpecialtyName(nombre)) {
+        return res.status(400).json({ ok: false, error: 'El nombre de la especialidad solo debe contener letras y espacios.' });
+      }
+      if (!Number.isInteger(duracion) || duracion < 10 || duracion > 180) {
+        return res.status(400).json({ ok: false, error: 'La duración estimada debe ser un número entero entre 10 y 180 minutos.' });
       }
       if (estaActiva) {
         return res.status(400).json({
@@ -246,8 +261,11 @@ export class CatalogosController {
       if (!nombre) {
         return res.status(400).json({ ok: false, error: 'El nombre de la especialidad es obligatorio.' });
       }
-      if (!Number.isFinite(duracion) || duracion < 10 || duracion > 180) {
-        return res.status(400).json({ ok: false, error: 'La duración estimada debe estar entre 10 y 180 minutos.' });
+      if (!isValidSpecialtyName(nombre)) {
+        return res.status(400).json({ ok: false, error: 'El nombre de la especialidad solo debe contener letras y espacios.' });
+      }
+      if (!Number.isInteger(duracion) || duracion < 10 || duracion > 180) {
+        return res.status(400).json({ ok: false, error: 'La duración estimada debe ser un número entero entre 10 y 180 minutos.' });
       }
 
       const countRes = await pool.query(
@@ -310,8 +328,14 @@ export class CatalogosController {
       const descripcion = sanitizeText(req.body?.descripcion, 400);
       const estaActivo = parseBool(req.body?.esta_activo, true);
 
-      if (!nombre) {
-        return res.status(400).json({ ok: false, error: 'El nombre del consultorio es obligatorio.' });
+      if (!nombre || !isValidRoomName(nombre)) {
+        return res.status(400).json({ ok: false, error: 'El nombre del consultorio solo debe contener letras, números, espacios o guiones.' });
+      }
+      if (!isValidFloor(piso)) {
+        return res.status(400).json({ ok: false, error: 'Selecciona un piso válido (Planta Baja, Piso 1..20 o Sótano 1..5).' });
+      }
+      if (!isValidSedeName(sede)) {
+        return res.status(400).json({ ok: false, error: 'La sede clínica solo debe contener letras y espacios.' });
       }
 
       const ins = await pool.query(
@@ -355,8 +379,14 @@ export class CatalogosController {
       const estaActivo =
         req.body?.esta_activo !== undefined ? parseBool(req.body.esta_activo, Boolean(cur.esta_activo)) : Boolean(cur.esta_activo);
 
-      if (!nombre) {
-        return res.status(400).json({ ok: false, error: 'El nombre del consultorio es obligatorio.' });
+      if (!nombre || !isValidRoomName(nombre)) {
+        return res.status(400).json({ ok: false, error: 'El nombre del consultorio solo debe contener letras, números, espacios o guiones.' });
+      }
+      if (req.body?.piso !== undefined && !isValidFloor(piso)) {
+        return res.status(400).json({ ok: false, error: 'Selecciona un piso válido (Planta Baja, Piso 1..20 o Sótano 1..5).' });
+      }
+      if (!isValidSedeName(sede)) {
+        return res.status(400).json({ ok: false, error: 'La sede clínica solo debe contener letras y espacios.' });
       }
 
       const upd = await pool.query(
@@ -404,8 +434,20 @@ export class CatalogosController {
         error: 'Campos requeridos: nombres, apellidos, numero_colegiatura y especialidad_id.'
       });
     }
-    if (!Number.isFinite(tarifa) || tarifa < 0) {
-      return res.status(400).json({ ok: false, error: 'Tarifa inválida.' });
+    if (!isValidPersonName(nombres) || !isValidPersonName(apellidos)) {
+      return res.status(400).json({ ok: false, error: 'Nombres y apellidos del médico solo deben contener letras y espacios.' });
+    }
+    if (!isValidColegiatura(cmp)) {
+      return res.status(400).json({ ok: false, error: 'La colegiatura (CMP) solo acepta letras, números y guiones (ej. CMP-45892).' });
+    }
+    if (!isValidPhone(telefono)) {
+      return res.status(400).json({ ok: false, error: 'El teléfono del médico debe contener solo números, espacios, guiones o + (7-15 dígitos).' });
+    }
+    if (!Number.isFinite(tarifa) || tarifa < 1 || tarifa > 9999.99) {
+      return res.status(400).json({ ok: false, error: 'La tarifa de consulta debe estar entre $1 y $9,999.99.' });
+    }
+    if (rawEmail && !isValidEmail(rawEmail)) {
+      return res.status(400).json({ ok: false, error: 'El correo electrónico de acceso del médico no tiene un formato válido.' });
     }
 
     const email =
@@ -526,9 +568,25 @@ export class CatalogosController {
       const estaActivo =
         req.body?.esta_activo !== undefined ? parseBool(req.body.esta_activo, Boolean(cur.esta_activo)) : Boolean(cur.esta_activo);
 
-      if (!nombres || !apellidos || !cmp || !Number.isFinite(tarifa) || tarifa < 0) {
+      if (!nombres || !apellidos || !cmp) {
         await client.query('ROLLBACK');
-        return res.status(400).json({ ok: false, error: 'Datos de médico inválidos.' });
+        return res.status(400).json({ ok: false, error: 'Nombres, apellidos y colegiatura son obligatorios.' });
+      }
+      if (!isValidPersonName(nombres) || !isValidPersonName(apellidos)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ ok: false, error: 'Nombres y apellidos solo deben contener letras y espacios.' });
+      }
+      if (!isValidColegiatura(cmp)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ ok: false, error: 'La colegiatura (CMP) solo acepta letras, números y guiones.' });
+      }
+      if (telefono && !isValidPhone(telefono)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ ok: false, error: 'Formato de teléfono inválido.' });
+      }
+      if (!Number.isFinite(tarifa) || tarifa < 1 || tarifa > 9999.99) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ ok: false, error: 'La tarifa de consulta debe estar entre $1 y $9,999.99.' });
       }
 
       const upd = await client.query(
