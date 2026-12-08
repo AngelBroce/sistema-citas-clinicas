@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { CitasController } from '../controllers/citas.controller.js';
-import { requerirRoles } from '../middlewares/auth.middleware.js';
+import { autenticacionOpcional, requerirRoles } from '../middlewares/auth.middleware.js';
 
 const router = Router();
 
 // Catálogos clínicos desde Supabase
-router.get('/catalogos', CitasController.getCatalogos);
+router.get('/catalogos', autenticacionOpcional, CitasController.getCatalogos);
 
 // Consultar disponibilidad horaria de un médico (anti-solapamiento)
 router.get('/disponibilidad', CitasController.getDisponibilidad);
@@ -22,7 +22,7 @@ router.post('/reservar', requerirRoles(['ADMINISTRADOR', 'RECEPCIONISTA', 'MEDIC
 router.post('/asignar-automatica', requerirRoles(['PACIENTE', 'ADMINISTRADOR', 'RECEPCIONISTA']), CitasController.asignarCitaAutomatica);
 
 // Listar citas
-router.get('/', CitasController.listarCitas);
+router.get('/', autenticacionOpcional, CitasController.listarCitas);
 
 // Actualizar el estado de una cita
 router.patch(

@@ -101,6 +101,20 @@ function extraerBearerToken(req: Request): string | null {
 }
 
 /**
+ * Adjunta `req.authUser` cuando el cliente envía un token Bearer válido sin bloquear peticiones públicas.
+ */
+export function autenticacionOpcional(req: Request, _res: Response, next: NextFunction) {
+  const token = extraerBearerToken(req);
+  if (token) {
+    const payload = verificarToken(token);
+    if (payload) {
+      req.authUser = payload;
+    }
+  }
+  return next();
+}
+
+/**
  * Exige un token Bearer válido y adjunta `req.authUser`.
  */
 export function requerirAutenticacion(req: Request, res: Response, next: NextFunction) {

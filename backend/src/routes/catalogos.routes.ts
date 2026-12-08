@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { CatalogosController } from '../controllers/catalogos.controller.js';
-import { requerirRoles } from '../middlewares/auth.middleware.js';
+import { autenticacionOpcional, requerirRoles } from '../middlewares/auth.middleware.js';
 
 const router = Router();
 
 // Lectura unificada de catálogos clínicos (Admin con ?incluirInactivos=1 ve también inactivos)
-router.get('/', CatalogosController.listar);
+router.get('/', autenticacionOpcional, CatalogosController.listar);
 
 // Horarios médicos
 router.post('/horarios', requerirRoles(['ADMINISTRADOR']), CatalogosController.crearHorario);
