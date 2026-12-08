@@ -1,0 +1,15 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # Ejecuta cada 3 días a las 12:00 UTC para evitar que Supabase Free Tier pause la base por inactividad (7 días)
+    - cron: '0 12 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping backend db/status
+        run: |
+          curl --fail --silent --show-error https://medpulse-backend-omega.vercel.app/api/db/status

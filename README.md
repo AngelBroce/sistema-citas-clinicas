@@ -6,7 +6,7 @@ Proyecto en arquitectura monorepo para la gestión integral de citas médicas co
 
 ## 🌐 Despliegue en Producción (Vercel)
 
-- **Aplicación Web (Frontend Astro):** [https://medpulse-frontend-two.vercel.app](https://medpulse-frontend-two.vercel.app)
+- **Aplicación Web (Frontend Astro):** [https://medpulse-panama.vercel.app](https://medpulse-panama.vercel.app)
 - **API Backend (Node.js / Express):** [https://medpulse-backend-omega.vercel.app](https://medpulse-backend-omega.vercel.app)
 - **Estado de Salud de la API:** [https://medpulse-backend-omega.vercel.app/api/health](https://medpulse-backend-omega.vercel.app/api/health)
 - **Estado de Conexión a Supabase:** [https://medpulse-backend-omega.vercel.app/api/db/status](https://medpulse-backend-omega.vercel.app/api/db/status)
