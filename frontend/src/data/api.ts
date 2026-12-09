@@ -91,3 +91,53 @@ export const escapeHtml = (input: unknown): string =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+
+const DEFAULT_SESSION_REPLACED_MSG =
+  'Tu sesión fue cerrada porque se inició sesión con esta cuenta en otro dispositivo o navegador.';
+
+/**
+ * Limpia la sesión local y redirige a /login informando el motivo de cierre/reemplazo.
+ */
+export const handleSessionInvalidated = (reason?: string): void => {
+  if (typeof window === 'undefined') return;
+  const win = window as any;
+  if (win.__medpulseRedirectingSession) return;
+  win.__medpulseRedirectingSession = true;
+
+  try {
+    localStorage.removeItem('medpulse_session');
+    sessionStorage.removeItem('medpulse_last_route');
+    sessionStorage.setItem('medpulse_logout_reason', reason || DEFAULT_SESSION_REPLACED_MSG);
+  } catch {}
+
+  window.location.replace('/login?motivo=sesion_reemplazada');
+};
+
+/**
+ * Verifica en el backend si el token actual sigue siendo la única sesión activa del usuario.
+ */
+export const verifyActiveSession = async (): Promise<boolean> => {
+  if (typeof window === 'undefined') return false;
+  const session = getSession();
+  if (!session?.token) return false;
+
+  try {
+    const res = await fetch(apiUrl('/api/auth/sesion'), {
+      method: 'GET',
+      headers: getAuthHeaders(),
+      cache: 'no-store'
+    });
+    if (res.status === 401) {
+      let msg = DEFAULT_SESSION_REPLACED_MSG;
+      try {
+        const data = await res.json();
+        if (data?.error) msg = String(data.error);
+      } catch {}
+      handleSessionInvalidated(msg);
+      return false;
+    }
+    return res.ok;
+  } catch {
+    return true;
+  }
+};

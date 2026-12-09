@@ -16,6 +16,8 @@ router.get('/roles', AuthController.listarRolesYUsuarios);
 
 // Obtener y actualizar el perfil verificado de la sesión actual
 router.get('/me', requerirAutenticacion, AuthController.obtenerPerfilActual);
+router.get('/sesion', requerirAutenticacion, AuthController.verificarSesionActiva);
+router.post('/logout', AuthController.logout);
 router.get('/perfil', requerirAutenticacion, AuthController.obtenerPerfilActual);
 router.patch('/perfil', requerirAutenticacion, AuthController.actualizarPerfilPaciente);
 

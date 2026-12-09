@@ -1,8 +1,14 @@
+import crypto from 'node:crypto';
 import { Request, Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { RolId } from '../types/index.js';
 import { pool } from '../config/db.js';
-import { firmarToken } from '../middlewares/auth.middleware.js';
+import {
+  firmarToken,
+  registrarSesionActiva,
+  revocarSesionActiva,
+  verificarToken
+} from '../middlewares/auth.middleware.js';
 import {
   hashPassword,
   isUuid,
@@ -455,7 +461,9 @@ export class AuthController {
       USUARIOS_REGISTRADOS[emailNormalized] = nuevoPerfil;
       PACIENTES_MEMORIA[emailNormalized] = datosPacienteCompleto;
 
-      const token = firmarToken(nuevoPerfil);
+      const sid = crypto.randomUUID();
+      await registrarSesionActiva(usuarioId, sid);
+      const token = firmarToken(nuevoPerfil, undefined, sid);
 
       return res.status(201).json({
         ok: true,
@@ -601,20 +609,26 @@ export class AuthController {
         pacientePayload = PACIENTES_MEMORIA[emailCanonical] || PACIENTES_MEMORIA[emailRaw] || null;
       }
 
-      const token = firmarToken(usuarioEncontrado);
+      const sid = crypto.randomUUID();
+      const { reemplazoAnterior } = await registrarSesionActiva(usuarioEncontrado.id, sid);
+      const token = firmarToken(usuarioEncontrado, undefined, sid);
       const usuarioSeguro = limpiarPerfilPublico(usuarioEncontrado);
 
       return res.json({
         ok: true,
         success: true,
-        mensaje: `Bienvenido(a), ${usuarioSeguro.nombreCompleto}.`,
+        sesionReemplazada: reemplazoAnterior,
+        mensaje: reemplazoAnterior
+          ? `Bienvenido(a), ${usuarioSeguro.nombreCompleto}. Se cerró la sesión activa previa en otro dispositivo.`
+          : `Bienvenido(a), ${usuarioSeguro.nombreCompleto}.`,
         token,
         usuario: usuarioSeguro,
         paciente: pacientePayload,
         data: {
           usuario: usuarioSeguro,
           paciente: pacientePayload,
-          token
+          token,
+          sesionReemplazada: reemplazoAnterior
         }
       });
     } catch (error: any) {
@@ -623,6 +637,36 @@ export class AuthController {
         error: error.message || 'Error en el proceso de autenticación.'
       });
     }
+  }
+
+  /**
+   * Confirma si el token Bearer sigue correspondiendo a la única sesión activa del usuario.
+   */
+  public static async verificarSesionActiva(req: Request, res: Response) {
+    if (!req.authUser) {
+      return res.status(401).json({ ok: false, error: 'Sesión no autenticada.' });
+    }
+    return res.json({
+      ok: true,
+      activa: true,
+      rol: req.authUser.rol,
+      sid: req.authUser.sid
+    });
+  }
+
+  /**
+   * Cierra explícitamente la sesión activa actual en el servidor.
+   */
+  public static async logout(req: Request, res: Response) {
+    const authHeader = req.headers.authorization;
+    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (token) {
+      const payload = verificarToken(token);
+      if (payload) {
+        await revocarSesionActiva(payload.sub, payload.sid);
+      }
+    }
+    return res.json({ ok: true, mensaje: 'Sesión cerrada correctamente.' });
   }
 
   /**
@@ -945,10 +989,16 @@ export class AuthController {
               });
             }
           }
+          const debeRevocarSesion = !Boolean(esta_activo) || curUser.rol_id !== rolValido;
           await client.query(
-            'UPDATE public.usuarios SET rol_id = $1, esta_activo = $2 WHERE id = $3',
+            debeRevocarSesion
+              ? 'UPDATE public.usuarios SET rol_id = $1, esta_activo = $2, sesion_activa_id = NULL, sesion_actualizada_en = CURRENT_TIMESTAMP WHERE id = $3'
+              : 'UPDATE public.usuarios SET rol_id = $1, esta_activo = $2 WHERE id = $3',
             [rolValido, Boolean(esta_activo), finalId]
           );
+          if (debeRevocarSesion) {
+            await revocarSesionActiva(finalId);
+          }
           if (curUser.rol_id === 'ADMINISTRADOR') {
             await client.query(
               'UPDATE public.administradores SET nombres = $1, apellidos = $2, telefono = COALESCE(NULLIF($3, \'\'), telefono) WHERE id = $4',

@@ -227,16 +227,30 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
   <div id="toast" role="status"></div>
   <script>
     import '../data/interactions.js';
-    import { getSession } from '../data/api';
+    import {
+      API_BASE,
+      apiUrl,
+      getAuthHeaders,
+      getSession,
+      handleSessionInvalidated,
+      verifyActiveSession
+    } from '../data/api';
 
     document.getElementById('mobile-backdrop')?.addEventListener('click', () => {
       document.body.classList.remove('menu-open');
     });
 
-    function ejecutarDeslogueo() {
+    async function ejecutarDeslogueo() {
       if (confirm('¿Deseas cerrar tu sesión activa en MedPulse?')) {
+        const headers = getAuthHeaders();
         localStorage.removeItem('medpulse_session');
         sessionStorage.removeItem('medpulse_last_route');
+        try {
+          await Promise.race([
+            fetch(apiUrl('/api/auth/logout'), { method: 'POST', headers, keepalive: true }),
+            new Promise((resolve) => setTimeout(resolve, 400))
+          ]);
+        } catch {}
         const toast = document.getElementById('toast');
         if (toast) {
           toast.textContent = 'Sesión cerrada. Redirigiendo a inicio de sesión...';
@@ -244,7 +258,7 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
         }
         setTimeout(() => {
           window.location.href = '/login';
-        }, 350);
+        }, 250);
       }
     }
 
@@ -330,6 +344,48 @@ const cleanPath = pathname.replace(/\/$/, '') || '/';
               window.addEventListener('load', maskUrl, { once: true });
             }
           }
+
+          // Interceptor global y verificación continua de sesión única activa
+          const win = window as any;
+          if (!win.__medpulseFetchPatched) {
+            win.__medpulseFetchPatched = true;
+            const origFetch = window.fetch.bind(window);
+            window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+              const res = await origFetch(input, init);
+              const reqUrl = typeof input === 'string'
+                ? input
+                : input instanceof URL
+                  ? input.toString()
+                  : input.url;
+              if (
+                res.status === 401 &&
+                reqUrl.startsWith(API_BASE) &&
+                !reqUrl.includes('/api/auth/login') &&
+                !reqUrl.includes('/api/auth/logout')
+              ) {
+                try {
+                  const data = await res.clone().json();
+                  if (data?.code === 'SESSION_REPLACED' || data?.code === 'ACCOUNT_DISABLED') {
+                    handleSessionInvalidated(data.error);
+                  }
+                } catch {}
+              }
+              return res;
+            };
+          }
+
+          void verifyActiveSession();
+          setInterval(() => {
+            void verifyActiveSession();
+          }, 4500);
+          window.addEventListener('focus', () => {
+            void verifyActiveSession();
+          });
+          document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+              void verifyActiveSession();
+            }
+          });
         }
       }
     }
