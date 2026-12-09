@@ -131,4 +131,15 @@
   1. **Normalización de tildes y extracción automática (`TriajeService`):** Reconoce síntomas con tildes (`presión alta`, `palpitación`, `niño`, `erupción`), extrae temperatura (`fiebre de 39`) y duración (`hace N días`) del texto, corrige `especialidadId` de Dermatología a `6` y amplía frases naturales de alarma roja.
   2. **Persistencia en Supabase (`ChatbotService`):** Guarda y rehidrata conversaciones y mensajes en `conversaciones_chatbot` y `mensajes_chatbot`, usa zona horaria `America/Panama` para fechas relativas, resuelve médicos y horarios dinámicos desde `AgendamientoService`, amplía guardrails contra recetas/dosis y limpia formato Markdown a `*negrita*` nativo de WhatsApp.
 
+## ✅ Bloque 12: Control de Sesión Única Activa (Anti-Sesiones Concurrentes)
+- **Fecha:** 2026-12-08
+- **Estado:** Cerrado y Verificado (`tsc` + `tsx --test` 24/24 + `astro check` 0 errores + E2E 2 navegadores simultáneos `6/6 PASS` en producción).
+- **Nodos:** Nodo 1 (`database/schemas/schema.sql`, migración Supabase `add_single_active_session_columns`), Nodo 2 (`backend/src/middlewares/auth.middleware.ts`, `backend/src/controllers/auth.controller.ts`, `backend/src/routes/auth.routes.ts`, `backend/tests/auth.test.ts`), Nodo 5 (`frontend/src/data/api.ts`, `frontend/src/layouts/Layout.astro`, `frontend/src/pages/login.astro`).
+- **Incidencia Resuelta:**
+  - Dos usuarios podían iniciar y mantener sesiones activas simultáneamente con la misma cuenta (por ejemplo `admin@medpulse.clinic`) en navegadores o dispositivos distintos.
+- **Solución Aplicada:**
+  1. Añadidas columnas `sesion_activa_id` y `sesion_actualizada_en` en `public.usuarios` (Supabase) para registrar un identificador único de sesión (`sid`) por token HMAC-SHA256 en cada inicio de sesión/registro.
+  2. Al detectar un segundo login sobre la misma cuenta, `registrarSesionActiva` sobrescribe `sesion_activa_id` (y devuelve `sesionReemplazada: true`), invalidando al instante cualquier petición de la sesión previa con `401 SESSION_REPLACED`.
+  3. Creados endpoints `GET /api/auth/sesion` y `POST /api/auth/logout`, revocación inmediata al desactivar cuentas o cambiar roles en `guardarUsuarioAdmin`, e interceptor global + verificación periódica/al recuperar foco en `Layout.astro` para expulsar automáticamente al primer navegador hacia `/login` mostrando el motivo.
+
 
