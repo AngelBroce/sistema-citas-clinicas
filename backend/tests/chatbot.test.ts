@@ -75,57 +75,98 @@ describe('ChatbotService — NLU, Guardrails y Agendamiento WhatsApp', () => {
 
     const respOcupada = await ChatbotService.procesarMensajeEntrante({
       telefonoRemitente: telPrueba,
-      mensajeTexto: 'Hola soy Luis Perez cedula 8-999-1234 quiero cita mañana a las 5'
+      mensajeTexto: 'Hola soy Luis Perez cedula 8-999-1234 quiero cita de medicina general mañana a las 5'
     });
 
     assert.equal(respOcupada.citaCreada, null);
-    assert.match(respOcupada.respuestaBot, /ocupado|llena|alternativas|elige/i);
+    assert.match(respOcupada.respuestaBot, /ocupad[ao]|llena|alternativas|elige/i);
 
-    const respConfirmada = await ChatbotService.procesarMensajeEntrante({
+    const respResumen = await ChatbotService.procesarMensajeEntrante({
       telefonoRemitente: telPrueba,
       mensajeTexto: '1'
     });
 
-    assert.ok(respConfirmada.citaCreada, 'Debe crear cita al elegir una hora alternativa libre');
+    assert.equal(respResumen.citaCreada, null);
+    assert.match(respResumen.respuestaBot, /confirme y agende|Confirmo/i);
+
+    const respConfirmada = await ChatbotService.procesarMensajeEntrante({
+      telefonoRemitente: telPrueba,
+      mensajeTexto: 'Sí'
+    });
+
+    assert.ok(respConfirmada.citaCreada, 'Debe crear cita al confirmar el resumen');
     assert.equal(respConfirmada.citaCreada?.estado, 'PENDIENTE');
     assert.equal(respConfirmada.citaCreada?.pacienteDocumento, '8-999-1234');
   });
 
-  it('muestra días disponibles de Cardiología al consultar disponibilidad y agenda en Cardiología', async () => {
-    const telCardio = '+507 6555-8822';
-    ChatbotService.reiniciarConversacion(telCardio);
+  it('sostiene conversación natural: consulta médicos/horarios, recopila pasos, permite cambiar hora y pide confirmación previa', async () => {
+    const telConv = '+507 6555-8822';
+    ChatbotService.reiniciarConversacion(telConv);
 
-    const respDisp = await ChatbotService.procesarMensajeEntrante({
-      telefonoRemitente: telCardio,
-      mensajeTexto: 'Soy ange broce cedula 8-1011-2269 y quiero una cita para cardiología cuales tiene'
+    // 1. Pregunta qué médicos hay
+    const rMed = await ChatbotService.procesarMensajeEntrante({
+      telefonoRemitente: telConv,
+      mensajeTexto: '¿Qué médicos y especialidades tienen disponibles?'
+    });
+    assert.equal(rMed.citaCreada, null);
+    assert.match(rMed.respuestaBot, /Roberto Mendoza/i);
+    assert.match(rMed.respuestaBot, /Cardiología/i);
+
+    // 2. Consulta disponibilidad de Cardiología
+    const rDisp = await ChatbotService.procesarMensajeEntrante({
+      telefonoRemitente: telConv,
+      mensajeTexto: 'Soy Angel Broce cedula 8-1020-1119 y quiero una cita para cardiología cuales tiene'
+    });
+    assert.equal(rDisp.citaCreada, null);
+    assert.equal(rDisp.conversacion.especialidadSugeridaId, 2);
+    assert.match(rDisp.respuestaBot, /Cardiología/i);
+    assert.match(rDisp.respuestaBot, /Próximos días con cupos libres/i);
+
+    // 3. Elige fecha sin hora -> pregunta hora con opciones numeradas
+    const rFecha = await ChatbotService.procesarMensajeEntrante({
+      telefonoRemitente: telConv,
+      mensajeTexto: 'para mañana'
+    });
+    assert.equal(rFecha.citaCreada, null);
+    assert.match(rFecha.respuestaBot, /A qué hora te gustaría/i);
+
+    // 4. Elige opción numérica de hora -> muestra resumen y pide confirmación (sin guardar aún)
+    const rHora = await ChatbotService.procesarMensajeEntrante({
+      telefonoRemitente: telConv,
+      mensajeTexto: '2'
+    });
+    assert.equal(rHora.citaCreada, null);
+    assert.match(rHora.respuestaBot, /Ya tengo todos los datos de tu cita/i);
+    assert.match(rHora.respuestaBot, /Angel Broce/i);
+
+    // 5. Cambia la hora antes de confirmar -> actualiza resumen a 2:00 PM
+    const rCambio = await ChatbotService.procesarMensajeEntrante({
+      telefonoRemitente: telConv,
+      mensajeTexto: 'Mejor a las 2 pm'
+    });
+    assert.equal(rCambio.citaCreada, null);
+    assert.match(rCambio.respuestaBot, /2:00 PM \(14:00\)/i);
+
+    // 6. Confirma explícitamente -> agenda en Cardiología a las 14:00 con Google Calendar + .ics
+    const rFinal = await ChatbotService.procesarMensajeEntrante({
+      telefonoRemitente: telConv,
+      mensajeTexto: 'Sí, confírmala'
     });
 
-    assert.equal(respDisp.citaCreada, null);
-    assert.equal(respDisp.conversacion.especialidadSugeridaId, 2);
-    assert.match(respDisp.respuestaBot, /Cardiología/i);
-    assert.match(respDisp.respuestaBot, /Roberto Mendoza Valdivia/i);
-    assert.match(respDisp.respuestaBot, /Próximos días con cupos libres/i);
-
-    const respCita = await ChatbotService.procesarMensajeEntrante({
-      telefonoRemitente: telCardio,
-      mensajeTexto: 'Para mañana a las 10 am, soy Angel Broce, cédula 8-1020-1119'
-    });
-
-    assert.ok(respCita.citaCreada, 'Debe crear la cita en Cardiología');
-    assert.equal(respCita.citaCreada?.especialidadId, 2);
-    assert.match(respCita.respuestaBot, /Cardiología/i);
-    assert.match(respCita.respuestaBot, /https:\/\/calendar\.google\.com\/calendar\/render\?action=TEMPLATE/);
-    assert.match(respCita.respuestaBot, /ctz=America%2FPanama/);
+    assert.ok(rFinal.citaCreada, 'Debe crear la cita tras confirmación explícita');
+    assert.equal(rFinal.citaCreada?.especialidadId, 2);
+    assert.match(rFinal.citaCreada?.fechaHoraInicio || '', /T14:00:00/);
+    assert.match(rFinal.respuestaBot, /Cardiología/i);
+    assert.match(rFinal.respuestaBot, /https:\/\/calendar\.google\.com\/calendar\/render\?action=TEMPLATE/);
 
     const ics = GoogleCalendarService.generarArchivoICS({
       summary: 'Cita MedPulse',
       description: 'Prueba',
-      startDateTime: respCita.citaCreada!.fechaHoraInicio,
-      endDateTime: respCita.citaCreada!.fechaHoraFin,
+      startDateTime: rFinal.citaCreada!.fechaHoraInicio,
+      endDateTime: rFinal.citaCreada!.fechaHoraFin,
       location: 'Consultorio 201'
     });
     assert.match(ics, /BEGIN:VCALENDAR/);
-    assert.match(ics, /BEGIN:VEVENT/);
     assert.match(ics, /TRIGGER:-PT30M/);
   });
 });

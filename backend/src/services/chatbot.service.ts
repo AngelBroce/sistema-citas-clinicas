@@ -21,10 +21,14 @@ export interface EntidadesExtraidasIA {
     | 'SALUDO_O_MENU'
     | 'OPCION_NUMERICA'
     | 'SINTOMAS_TRIAJE'
+    | 'CONSULTAR_MEDICOS'
     | 'CONSULTAR_DISPONIBILIDAD'
+    | 'CAMBIAR_DATO'
     | 'SOLICITUD_CITA_DIRECTA'
     | 'PROPORCIONAR_DATOS'
     | 'CONFIRMAR'
+    | 'RECHAZAR'
+    | 'CORTESIA'
     | 'REINICIAR'
     | 'FUERA_DE_DOMINIO';
   opcionElegida?: number;
@@ -36,6 +40,8 @@ export interface EntidadesExtraidasIA {
   etiquetaHora?: string;  // "5:00 PM", "7:00 AM", etc.
   especialidadSolicitadaId?: number;
   especialidadSolicitadaNombre?: string;
+  medicoSolicitadoNombre?: string;
+  quiereCambiar?: 'HORA' | 'FECHA' | 'ESPECIALIDAD' | 'GENERAL';
   pideDisponibilidad?: boolean;
   tieneSintomasMedicos: boolean;
 }
@@ -252,6 +258,12 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       if (Array.isArray(ctx._horasAlternativas)) {
         (conv as any)._horasAlternativas = ctx._horasAlternativas;
       }
+      if (typeof ctx._pendienteConfirmacionFinal === 'boolean') {
+        (conv as any)._pendienteConfirmacionFinal = ctx._pendienteConfirmacionFinal;
+      }
+      if (ctx._esperandoDato) {
+        (conv as any)._esperandoDato = ctx._esperandoDato;
+      }
       return conv;
     } catch {
       return null;
@@ -278,8 +290,15 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
         horaDeseada: conv.horaDeseada || null,
         citaCreadaCodigo: conv.citaCreadaCodigo || null,
         citaCreadaId: conv.citaCreadaId || null,
-        _horasAlternativas: Array.isArray((conv as any)._horasAlternativas) ? (conv as any)._horasAlternativas : []
+        _horasAlternativas: Array.isArray((conv as any)._horasAlternativas) ? (conv as any)._horasAlternativas : [],
+        _pendienteConfirmacionFinal: Boolean((conv as any)._pendienteConfirmacionFinal),
+        _esperandoDato: (conv as any)._esperandoDato || null
       });
+
+      const estadosValidosDb = ['ACTIVA', 'EN_TRIAJE', 'ESPERANDO_CONFIRMACION', 'DERIVADA_RECEPCION', 'FINALIZADA'];
+      const estadoDb = estadosValidosDb.includes(conv.estadoConversacion)
+        ? conv.estadoConversacion
+        : 'ESPERANDO_CONFIRMACION';
 
       await pool.query(
         `INSERT INTO public.conversaciones_chatbot (
@@ -298,7 +317,7 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
           conv.id,
           conv.whatsappFrom,
           pacienteIdValido,
-          conv.estadoConversacion,
+          estadoDb,
           contextoJson,
           nivelValido,
           conv.resumenTriaje || null,
@@ -581,8 +600,8 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
     const limpio = texto.trim();
     const norm = normalizarNlu(limpio);
 
-    // 1. Detectar si eligió una opción numérica rápida (1, 2, 3, 4, 5)
-    if (/^[1-5]$/.test(limpio)) {
+    // 1. Detectar si eligió una opción numérica rápida (1..6)
+    if (/^[1-6]$/.test(limpio)) {
       return {
         intencion: 'OPCION_NUMERICA',
         opcionElegida: parseInt(limpio, 10),
@@ -591,7 +610,7 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
     }
 
     // 2. Detectar comando de reinicio
-    if (['reiniciar', 'menu', 'inicio', 'empezar', '0', 'cancelar'].includes(norm)) {
+    if (['reiniciar', 'menu', 'inicio', 'empezar', '0', 'cancelar', 'salir'].includes(norm)) {
       return {
         intencion: 'REINICIAR',
         tieneSintomasMedicos: false
@@ -631,6 +650,22 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
             .join(' ');
           break;
         }
+      }
+    }
+    if (!nombreExtraido && cedulaExtraida) {
+      const antesCedula = limpio
+        .split(cedulaExtraida)[0]
+        .replace(/\b(c[eé]dula|doc(?:umento)?|pasaporte|mi|es|con|y|,|:|-)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const palabrasNom = antesCedula.split(/\s+/).filter(Boolean);
+      if (
+        palabrasNom.length >= 2 &&
+        palabrasNom.length <= 4 &&
+        palabrasNom.every(w => /^[a-záéíóúñüA-ZÁÉÍÓÚÑÜ]{2,}$/.test(w)) &&
+        !/\b(quiero|cita|para|manana|hoy|cardiologia|pediatria|medicina|hola)\b/i.test(normalizarNlu(antesCedula))
+      ) {
+        nombreExtraido = palabrasNom.map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
       }
     }
 
@@ -733,9 +768,10 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
     ];
     const tieneSintomasMedicos = palabrasSintomas.some(p => norm.includes(p));
 
-    // 9. Detectar especialidad explícita solicitada por el paciente
+    // 9. Detectar especialidad o médico explícito solicitado por el paciente
     let especialidadSolicitadaId: number | undefined;
     let especialidadSolicitadaNombre: string | undefined;
+    let medicoSolicitadoNombre: string | undefined;
     const catalogoPalabrasEsp: Array<{ regex: RegExp; id: number; nombre: string }> = [
       { regex: /\bcardiolog[iaoa]*\b|\bcardiologo\b/, id: 2, nombre: 'Cardiología' },
       { regex: /\bpediatr[iaoa]*\b|\bpediatra\b/, id: 3, nombre: 'Pediatría' },
@@ -753,24 +789,71 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       }
     }
 
-    // 10. Detectar consulta de días / horarios disponibles sin hora concreta aún
+    if (/\b(mendoza|roberto)\b/.test(norm)) {
+      medicoSolicitadoNombre = 'Mendoza';
+      if (!especialidadSolicitadaId) {
+        especialidadSolicitadaId = 2;
+        especialidadSolicitadaNombre = 'Cardiología';
+      }
+    } else if (/\b(silva|carmen)\b/.test(norm)) {
+      medicoSolicitadoNombre = 'Silva';
+      if (!especialidadSolicitadaId) {
+        especialidadSolicitadaId = 3;
+        especialidadSolicitadaNombre = 'Pediatría';
+      }
+    }
+
+    // 10. Detectar consulta de médicos, especialidades, tarifas o disponibilidad
+    const pideMedicos =
+      /\b(que medicos|cuales medicos|que doctores|cuales doctores|quien atiende|quienes atienden|lista de medicos|que especialidades|cuales especialidades|que servicios|cuanto cuesta|precio|tarifa|quienes son los doctores|doctores disponibles)\b/.test(
+        norm
+      );
     const pideDisponibilidad =
       /\b(que dias|cuales dias|cual dia|cuales son los dias|cuales tiene[sn]?|cuales tien|cuales hay|que fechas|cuales fechas|cuando atiende|cuando tiene|dias disponible|dias disponibles|horarios disponibles|que horarios|que horas|disponibilidad|tiene disponible|tienen disponible|hay cupo|hay citas|cuando hay)\b/.test(
         norm
+      );
+
+    // 11. Detectar cambio de dato, confirmación o rechazo conversacional
+    const normSinPuntuacion = norm.replace(/[¡!¿?.,]/g, '').trim();
+    const pideCambio = /\b(cambiar|otra hora|otro dia|otra fecha|otra especialidad|otro medico|mejor a las|mejor el|mejor para)\b/.test(norm);
+    let quiereCambiar: EntidadesExtraidasIA['quiereCambiar'];
+    if (pideCambio) {
+      if (horaExtraida || /\b(hora|otra hora)\b/.test(norm)) quiereCambiar = 'HORA';
+      else if (fechaExtraida || /\b(dia|fecha|otro dia|otra fecha)\b/.test(norm)) quiereCambiar = 'FECHA';
+      else if (especialidadSolicitadaId || /\b(especialidad|medico|doctor)\b/.test(norm)) quiereCambiar = 'ESPECIALIDAD';
+      else quiereCambiar = 'GENERAL';
+    }
+
+    const esConfirmacionNatural =
+      /^(si|sii|sip|claro|confirmo|confirmar|confirma|confirmala|confirmalo|agendala|agendar|agendalo|dale|ok|okay|listo|perfecto|de acuerdo|esta bien|por favor|si por favor|si agendala|si confirmo|si confirmala|hazlo)$/.test(
+        normSinPuntuacion
+      );
+    const esRechazoNatural = /^(no|nop|todavia no|aun no|espera|esperate|no gracias)$/.test(normSinPuntuacion);
+    const esCortesia =
+      /\b(gracias|muchas gracias|excelente|genial|muy bien|perfecto gracias|buen dia|buenos dias|buenas tardes|buenas noches)\b/.test(
+        normSinPuntuacion
       );
 
     let intencion: EntidadesExtraidasIA['intencion'] = 'SALUDO_O_MENU';
 
     if (tieneSintomasMedicos) {
       intencion = 'SINTOMAS_TRIAJE';
+    } else if (pideMedicos) {
+      intencion = 'CONSULTAR_MEDICOS';
     } else if (pideDisponibilidad && !horaExtraida) {
       intencion = 'CONSULTAR_DISPONIBILIDAD';
-    } else if (fechaExtraida || horaExtraida || especialidadSolicitadaId || /\b(cita|turno|agendar|reservar)\b/.test(norm)) {
+    } else if (pideCambio) {
+      intencion = 'CAMBIAR_DATO';
+    } else if (esConfirmacionNatural) {
+      intencion = 'CONFIRMAR';
+    } else if (esRechazoNatural) {
+      intencion = 'RECHAZAR';
+    } else if (fechaExtraida || horaExtraida || especialidadSolicitadaId || medicoSolicitadoNombre || /\b(cita|turno|agendar|reservar|quiero)\b/.test(norm)) {
       intencion = 'SOLICITUD_CITA_DIRECTA';
     } else if (cedulaExtraida || nombreExtraido) {
       intencion = 'PROPORCIONAR_DATOS';
-    } else if (['si', 'confirmo', 'confirmar', 'ok', 'listo', 'dale'].includes(norm)) {
-      intencion = 'CONFIRMAR';
+    } else if (esCortesia) {
+      intencion = 'CORTESIA';
     }
 
     return {
@@ -783,6 +866,8 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       etiquetaHora,
       especialidadSolicitadaId,
       especialidadSolicitadaNombre,
+      medicoSolicitadoNombre,
+      quiereCambiar,
       pideDisponibilidad,
       tieneSintomasMedicos
     };
@@ -944,7 +1029,7 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
     const analisis = this.analizarMensajeConIA(texto);
     msgUsuario.intencionDetectada = analisis.intencion;
 
-    if (conv.estadoConversacion === 'FINALIZADA' && analisis.intencion !== 'REINICIAR') {
+    if (conv.estadoConversacion === 'FINALIZADA' && analisis.intencion !== 'REINICIAR' && analisis.intencion !== 'CORTESIA') {
       conv.estadoConversacion = 'ACTIVA';
       conv.especialidadSugeridaId = undefined;
       conv.especialidadSugeridaNombre = undefined;
@@ -957,15 +1042,38 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       conv.citaCreadaCodigo = undefined;
       conv.citaCreadaId = undefined;
       (conv as any)._horasAlternativas = [];
+      (conv as any)._pendienteConfirmacionFinal = false;
+      (conv as any)._esperandoDato = null;
     }
 
     if (analisis.nombreExtraido) conv.nombrePaciente = analisis.nombreExtraido;
     if (analisis.cedulaExtraida) conv.cedulaPaciente = analisis.cedulaExtraida;
-    if (analisis.fechaExtraida) conv.fechaDeseada = analisis.fechaExtraida;
-    if (analisis.horaExtraida) conv.horaDeseada = analisis.horaExtraida;
+    if (analisis.fechaExtraida) {
+      conv.fechaDeseada = analisis.fechaExtraida;
+      (conv as any)._pendienteConfirmacionFinal = false;
+    }
+    if (analisis.horaExtraida) {
+      conv.horaDeseada = analisis.horaExtraida;
+      (conv as any)._pendienteConfirmacionFinal = false;
+    }
     if (analisis.especialidadSolicitadaId) {
       conv.especialidadSugeridaId = analisis.especialidadSolicitadaId;
       conv.especialidadSugeridaNombre = analisis.especialidadSolicitadaNombre;
+      (conv as any)._pendienteConfirmacionFinal = false;
+    }
+
+    // Si estábamos esperando datos personales y envió solo su nombre sin prefijo "soy"
+    if (
+      (conv as any)._esperandoDato === 'DATOS' &&
+      !conv.nombrePaciente &&
+      !analisis.nombreExtraido &&
+      analisis.intencion === 'SALUDO_O_MENU'
+    ) {
+      const palabras = texto.replace(/[,.-]/g, ' ').trim().split(/\s+/).filter(Boolean);
+      if (palabras.length >= 2 && palabras.length <= 4 && palabras.every(w => /^[a-záéíóúñüA-ZÁÉÍÓÚÑÜ]{2,}$/.test(w))) {
+        conv.nombrePaciente = palabras.map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+        analisis.intencion = 'PROPORCIONAR_DATOS';
+      }
     }
 
     // Si el paciente indicó cédula real y estamos con Supabase, vincularlo a su registro si ya existe
@@ -1004,10 +1112,17 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       conv.estadoConversacion = 'ACTIVA';
       conv.nivelTriaje = undefined;
       conv.resumenTriaje = undefined;
+      conv.especialidadSugeridaId = undefined;
+      conv.especialidadSugeridaNombre = undefined;
+      conv.medicoSugeridoId = undefined;
+      conv.medicoSugeridoNombre = undefined;
       conv.fechaDeseada = undefined;
       conv.horaDeseada = undefined;
       conv.citaCreadaCodigo = undefined;
+      conv.citaCreadaId = undefined;
       (conv as any)._horasAlternativas = [];
+      (conv as any)._pendienteConfirmacionFinal = false;
+      (conv as any)._esperandoDato = null;
 
       const respMenu = this.construirMenuPrincipal();
       const msgBot = this.agregarMensajeBot(conv, respMenu, 'MENU_PRINCIPAL');
@@ -1016,15 +1131,16 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       return { conversacion: conv, respuestaBot: respMenu, citaCreada: null, enviadoMetaCloud: false, entidadesDetectadas: analisis };
     }
 
-    // Manejo de opciones numéricas rápidas (1..4)
+    // Manejo de opciones numéricas rápidas (1..6) o selección de horario de una lista
     if (analisis.intencion === 'OPCION_NUMERICA') {
       const op = analisis.opcionElegida!;
 
       const ctxAlternativas: string[] = (conv as any)._horasAlternativas || [];
-      if (ctxAlternativas.length >= op && conv.estadoConversacion === 'ESPERANDO_CONFIRMACION') {
+      if (ctxAlternativas.length >= op && (conv.estadoConversacion === 'ESPERANDO_CONFIRMACION' || (conv as any)._esperandoDato === 'HORA')) {
         conv.horaDeseada = ctxAlternativas[op - 1];
         (conv as any)._horasAlternativas = [];
-        return await this.intentarCerrarOCompletarCita(conv, remitente, analisis, undefined, nuevosMensajesParaDB);
+        (conv as any)._pendienteConfirmacionFinal = false;
+        return await this.intentarCerrarOCompletarCita(conv, remitente, analisis, undefined, nuevosMensajesParaDB, false);
       }
 
       if (op === 1) {
@@ -1041,22 +1157,8 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       }
 
       if (op === 2) {
-        conv.estadoConversacion = 'ESPERANDO_CEDULA_FECHA';
-        if (!conv.especialidadSugeridaId) {
-          conv.especialidadSugeridaId = 1;
-          conv.especialidadSugeridaNombre = 'Medicina General';
-        }
-        const resp =
-          `📅 *Opción 2: Agendamiento Inteligente por Fecha y Hora*\n\n` +
-          `Puedes escribirme en un solo mensaje tu *Nombre*, *Cédula*, *Fecha* (_"hoy"_, _"mañana"_ o fecha) y *Hora deseada*.\n\n` +
-          `👉 *Ejemplos que entiendo automáticamente:*\n` +
-          `• _"Quiero una cita para mañana a las 5, soy Carlos Ruiz, cédula 8-1234-56789"_\n` +
-          `• _"Cita para hoy a las 9 am con cédula 8-888-9999"_\n` +
-          `_(Si la hora que pides está llena o fuera de turno, te avisaré al instante y te daré las horas libres para que elijas otra)_`;
-        const msgBot = this.agregarMensajeBot(conv, resp, 'INICIAR_AGENDA_DIRECTA');
-        nuevosMensajesParaDB.push(msgBot);
-        await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
-        return { conversacion: conv, respuestaBot: resp, citaCreada: null, enviadoMetaCloud: false, entidadesDetectadas: analisis };
+        conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+        return await this.intentarCerrarOCompletarCita(conv, remitente, analisis, undefined, nuevosMensajesParaDB, false);
       }
 
       if (op === 3) {
@@ -1165,7 +1267,49 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       return await this.finalizarConEnvioMeta(conv, remitente, respTriaje, null, analisis);
     }
 
-    // Consulta de días y horarios disponibles reales (sin agendar todavía hasta elegir día/hora)
+    // Consulta de médicos, especialidades y tarifas reales desde Supabase
+    if (analisis.intencion === 'CONSULTAR_MEDICOS') {
+      const cat = await AgendamientoService.obtenerCatalogos(false, false).catch(() => null);
+      const medicos = cat?.data?.medicos || [];
+      const esps = cat?.data?.especialidades || [];
+      const rels = cat?.data?.medicos_especialidades || [];
+      const rooms = cat?.data?.consultorios || [];
+      const horarios = cat?.data?.horarios_medicos || [];
+
+      const tarjetas: string[] = [];
+      for (const m of medicos) {
+        const espIds = rels.filter((r: any) => r.medico_id === m.id).map((r: any) => Number(r.especialidad_id));
+        const espNombres = esps
+          .filter((e: any) => espIds.includes(Number(e.id)))
+          .map((e: any) => e.nombre)
+          .join(', ') || 'Medicina General';
+        const horDoc = horarios.find((h: any) => h.medico_id === m.id);
+        const roomObj = rooms.find((c: any) => Number(c.id) === Number(horDoc?.consultorio_id));
+        const hIni = horDoc ? this.formatearHora12(String(horDoc.hora_inicio).slice(0, 5)) : '8:00 AM';
+        const hFin = horDoc ? this.formatearHora12(String(horDoc.hora_fin).slice(0, 5)) : '6:00 PM';
+        const tarifa = m.tarifa_consulta ? `$${Number(m.tarifa_consulta).toFixed(2)} USD` : 'Consulta estándar';
+        tarjetas.push(
+          `👨‍⚕️ *Dr(a). ${m.nombres} ${m.apellidos}*\n` +
+          `• Especialidad(es): ${espNombres}\n` +
+          `• Consultorio: ${roomObj ? `${roomObj.nombre} (${roomObj.piso})` : 'Sede Central'}\n` +
+          `• Horario: ${hIni} a ${hFin} · Tarifa: ${tarifa}`
+        );
+      }
+
+      const respMedicos =
+        `🏥 *Especialidades y Médicos Disponibles en MedPulse*\n\n` +
+        `${tarjetas.length > 0 ? tarjetas.join('\n\n') : '• Dr. Roberto Mendoza (Cardiología / Medicina General)\n• Dra. Carmen Silva (Pediatría / Medicina General)'}\n\n` +
+        `¿Con qué especialidad o médico te gustaría consultar horarios o agendar tu cita?`;
+
+      conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+      (conv as any)._esperandoDato = 'ESPECIALIDAD';
+      const msgBot = this.agregarMensajeBot(conv, respMedicos, 'CONSULTAR_MEDICOS');
+      nuevosMensajesParaDB.push(msgBot);
+      await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+      return await this.finalizarConEnvioMeta(conv, remitente, respMedicos, null, analisis);
+    }
+
+    // Consulta de días y horarios disponibles reales (responde conversacionalmente sin agendar todavía)
     if (analisis.intencion === 'CONSULTAR_DISPONIBILIDAD') {
       const nombresDias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
       if (conv.especialidadSugeridaId) {
@@ -1177,7 +1321,35 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
         conv.especialidadSugeridaNombre = infoMedico.especialidadNombreReal;
         conv.medicoSugeridoId = infoMedico.medicoId;
         conv.medicoSugeridoNombre = infoMedico.medicoNombre;
-        conv.estadoConversacion = 'ESPERANDO_CEDULA_FECHA';
+        conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+
+        // Si ya preguntó por una fecha específica (ej. "qué horarios hay mañana"), listar horas exactas numeradas
+        if (analisis.fechaExtraida || conv.fechaDeseada) {
+          const fechaObj = analisis.fechaExtraida || conv.fechaDeseada!;
+          conv.fechaDeseada = fechaObj;
+          const slotsDia = await AgendamientoService.obtenerDisponibilidad(infoMedico.medicoId, fechaObj);
+          const muestraHoras = slotsDia.slice(0, 6);
+          (conv as any)._horasAlternativas = muestraHoras.map(s => s.horaInicio);
+          (conv as any)._esperandoDato = 'HORA';
+
+          const listaHoras = muestraHoras.length > 0
+            ? muestraHoras.map((s, idx) => `*${idx + 1}️⃣* ${this.formatearHora12(s.horaInicio)} (${s.duracionMin} min)`).join('\n')
+            : 'No quedan turnos disponibles para esa fecha.';
+
+          const respHorasDia =
+            `🕒 *Horarios disponibles en ${infoMedico.especialidadNombreReal} (${fechaObj})*\n` +
+            `👨‍⚕️ *Especialista:* ${infoMedico.medicoNombre}\n` +
+            `📍 *Consultorio:* ${infoMedico.consultorioNombre}\n\n` +
+            `${listaHoras}\n\n` +
+            (muestraHoras.length > 0
+              ? `¿A qué hora prefieres? Puedes responder con el número (1 al ${muestraHoras.length}) o escribir la hora (ej. *"a las 10 am"*).`
+              : `¿Para qué otro día te gustaría consultar?`);
+
+          const msgBot = this.agregarMensajeBot(conv, respHorasDia, 'CONSULTA_HORAS_FECHA');
+          nuevosMensajesParaDB.push(msgBot);
+          await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+          return await this.finalizarConEnvioMeta(conv, remitente, respHorasDia, null, analisis);
+        }
 
         const cat = await AgendamientoService.obtenerCatalogos(false, false).catch(() => null);
         const horariosDoc = (cat?.data?.horarios_medicos || []).filter(
@@ -1206,15 +1378,16 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
           }
         }
 
+        (conv as any)._esperandoDato = 'FECHA';
         const respDisp =
           `📅 *Disponibilidad en ${infoMedico.especialidadNombreReal}*\n\n` +
           (infoMedico.notaDerivacion ? `ℹ️ ${infoMedico.notaDerivacion}\n` : '') +
           `👨‍⚕️ *Especialista:* ${infoMedico.medicoNombre}\n` +
           `📍 *Consultorio:* ${infoMedico.consultorioNombre}\n` +
-          `🕒 *Días de atención configurados:* ${resumenDias}\n\n` +
+          `🕒 *Días de atención:* ${resumenDias}\n\n` +
           `✅ *Próximos días con cupos libres:*\n` +
           `${proximosDias.length > 0 ? proximosDias.join('\n') : '• No se encontraron cupos próximos disponibles.'}\n\n` +
-          `Para reservar en *${infoMedico.especialidadNombreReal}*, indícame el día, hora y tus datos (ej. *"Para mañana a las 10 am, soy Angel Broce, cédula 8-1020-1119"*).`;
+          `¿Qué día y a qué hora te gustaría reservar con *${infoMedico.medicoNombre}*?`;
 
         const msgBot = this.agregarMensajeBot(conv, respDisp, 'CONSULTA_DISPONIBILIDAD_ESPECIALIDAD');
         nuevosMensajesParaDB.push(msgBot);
@@ -1222,7 +1395,7 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
         return await this.finalizarConEnvioMeta(conv, remitente, respDisp, null, analisis);
       }
 
-      const fManana = siguienteDiaHabilYYYYMMDD(1);
+      const fManana = analisis.fechaExtraida || siguienteDiaHabilYYYYMMDD(1);
       const cat = await AgendamientoService.obtenerCatalogos(false, false).catch(() => null);
       const medicosLista = cat?.data?.medicos?.length
         ? cat.data.medicos.slice(0, 4)
@@ -1238,52 +1411,79 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
           : 'Sin turnos libres ese día';
         bloquesDisponibilidad.push(`👨‍⚕️ *Dr(a). ${doc.nombres} ${doc.apellidos}:*\nTurnos libres: ${muestra}`);
       }
+      conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+      (conv as any)._esperandoDato = 'ESPECIALIDAD';
       const respGeneral =
         `🕒 *Horarios Disponibles Próximos (${fManana}):*\n\n` +
         `${bloquesDisponibilidad.join('\n\n')}\n\n` +
-        `Dime qué especialidad (ej. *Cardiología*, *Pediatría* o *Medicina General*), día, hora y tu cédula para agendarte.`;
+        `¿Para qué especialidad (ej. *Cardiología*, *Pediatría* o *Medicina General*) y qué horario te gustaría agendar?`;
       const msgBot = this.agregarMensajeBot(conv, respGeneral, 'CONSULTA_DISPONIBILIDAD');
       nuevosMensajesParaDB.push(msgBot);
       await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
       return await this.finalizarConEnvioMeta(conv, remitente, respGeneral, null, analisis);
     }
 
-    // Solicitud directa de cita o confirmación de datos
+    // Cambio de algún dato durante la conversación
+    if (analisis.intencion === 'CAMBIAR_DATO') {
+      (conv as any)._pendienteConfirmacionFinal = false;
+      (conv as any)._horasAlternativas = [];
+      if (analisis.quiereCambiar === 'HORA' && !analisis.horaExtraida) {
+        conv.horaDeseada = undefined;
+      } else if (analisis.quiereCambiar === 'FECHA' && !analisis.fechaExtraida) {
+        conv.fechaDeseada = undefined;
+        conv.horaDeseada = undefined;
+      } else if (analisis.quiereCambiar === 'ESPECIALIDAD' && !analisis.especialidadSolicitadaId) {
+        conv.especialidadSugeridaId = undefined;
+        conv.especialidadSugeridaNombre = undefined;
+        conv.medicoSugeridoId = undefined;
+        conv.medicoSugeridoNombre = undefined;
+      }
+      return await this.intentarCerrarOCompletarCita(conv, remitente, analisis, undefined, nuevosMensajesParaDB, false);
+    }
+
+    // Rechazo o pausa antes de confirmar
+    if (analisis.intencion === 'RECHAZAR') {
+      (conv as any)._pendienteConfirmacionFinal = false;
+      const respCambio =
+        `De acuerdo, no he guardado ninguna cita todavía. 😊\n\n` +
+        `Dime qué dato te gustaría cambiar (*la especialidad*, *el día* o *la hora*) o escribe *"cancelar"* para volver al menú principal.`;
+      const msgBot = this.agregarMensajeBot(conv, respCambio, 'SOLICITAR_MODIFICACION');
+      nuevosMensajesParaDB.push(msgBot);
+      await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+      return await this.finalizarConEnvioMeta(conv, remitente, respCambio, null, analisis);
+    }
+
+    // Confirmación explícita cuando el resumen estaba listo
+    if (analisis.intencion === 'CONFIRMAR') {
+      return await this.intentarCerrarOCompletarCita(
+        conv,
+        remitente,
+        analisis,
+        undefined,
+        nuevosMensajesParaDB,
+        Boolean((conv as any)._pendienteConfirmacionFinal)
+      );
+    }
+
+    // Cortesía o agradecimiento
+    if (analisis.intencion === 'CORTESIA') {
+      const respCortesia = conv.citaCreadaCodigo
+        ? `¡Con mucho gusto${conv.nombrePaciente ? `, *${conv.nombrePaciente}*` : ''}! 😊 Recuerda que tu cita *${conv.citaCreadaCodigo}* ya quedó guardada. Si necesitas otra consulta o ayuda, escríbeme cuando gustes.`
+        : `¡Con mucho gusto! 😊 ¿En qué más te puedo ayudar? Puedo mostrarte *médicos*, *horarios disponibles* o ayudarte a *agendar una cita*.`;
+      const msgBot = this.agregarMensajeBot(conv, respCortesia, 'CORTESIA');
+      nuevosMensajesParaDB.push(msgBot);
+      await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+      return await this.finalizarConEnvioMeta(conv, remitente, respCortesia, null, analisis);
+    }
+
+    // Solicitud directa de cita o continuación guiada paso a paso
     if (
       analisis.intencion === 'SOLICITUD_CITA_DIRECTA' ||
       analisis.intencion === 'PROPORCIONAR_DATOS' ||
-      analisis.intencion === 'CONFIRMAR' ||
       conv.estadoConversacion === 'ESPERANDO_CEDULA_FECHA' ||
       conv.estadoConversacion === 'ESPERANDO_CONFIRMACION'
     ) {
-      if (
-        analisis.intencion === 'SOLICITUD_CITA_DIRECTA' &&
-        analisis.especialidadSolicitadaId &&
-        !conv.fechaDeseada &&
-        !conv.horaDeseada
-      ) {
-        const infoMedico = await this.resolverMedicoYEspecialidad(
-          analisis.especialidadSolicitadaId,
-          analisis.especialidadSolicitadaNombre
-        );
-        conv.especialidadSugeridaId = infoMedico.especialidadIdReal;
-        conv.especialidadSugeridaNombre = infoMedico.especialidadNombreReal;
-        conv.medicoSugeridoId = infoMedico.medicoId;
-        conv.medicoSugeridoNombre = infoMedico.medicoNombre;
-        conv.estadoConversacion = 'ESPERANDO_CEDULA_FECHA';
-
-        const respEsp =
-          `🩺 *${infoMedico.especialidadNombreReal} — ${infoMedico.medicoNombre}*\n\n` +
-          (infoMedico.notaDerivacion ? `ℹ️ ${infoMedico.notaDerivacion}\n` : '') +
-          `📍 *Consultorio:* ${infoMedico.consultorioNombre}\n` +
-          `🕒 *Horario:* ${infoMedico.horarioResumen}\n\n` +
-          `Indícame para qué *fecha y hora* deseas la cita junto con tu *Nombre y Cédula Panameña* (o pregunta _"¿qué días tiene disponibles?"_).`;
-        const msgBot = this.agregarMensajeBot(conv, respEsp, 'SOLICITAR_FECHA_ESPECIALIDAD');
-        nuevosMensajesParaDB.push(msgBot);
-        await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
-        return await this.finalizarConEnvioMeta(conv, remitente, respEsp, null, analisis);
-      }
-      return await this.intentarCerrarOCompletarCita(conv, remitente, analisis, undefined, nuevosMensajesParaDB);
+      return await this.intentarCerrarOCompletarCita(conv, remitente, analisis, undefined, nuevosMensajesParaDB, false);
     }
 
     // Saludo inicial: menú interactivo WhatsApp
@@ -1299,7 +1499,8 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
     remitente: string,
     analisis: EntidadesExtraidasIA,
     notaTriajePrevia?: string,
-    nuevosMensajesParaDB: MensajeChatbotItem[] = []
+    nuevosMensajesParaDB: MensajeChatbotItem[] = [],
+    confirmadoPorUsuario = false
   ): Promise<{
     conversacion: ConversacionWhatsAppItem;
     respuestaBot: string;
@@ -1307,8 +1508,29 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
     enviadoMetaCloud: boolean;
     entidadesDetectadas?: EntidadesExtraidasIA;
   }> {
+    // PASO A: Asegurar que el paciente haya elegido o confirmado la especialidad
+    if (!conv.especialidadSugeridaId) {
+      conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+      (conv as any)._esperandoDato = 'ESPECIALIDAD';
+      const cat = await AgendamientoService.obtenerCatalogos(false, false).catch(() => null);
+      const esps = cat?.data?.especialidades || [];
+      const listaEsp = esps.length > 0
+        ? esps.map((e: any) => `• *${e.nombre}* (${e.duracion_cita_min || 30} min)`).join('\n')
+        : '• *Medicina General*\n• *Cardiología*\n• *Pediatría*';
+
+      const respEsp =
+        `🩺 ¡Con gusto te ayudo a agendar tu cita!\n\n` +
+        `¿Para qué *especialidad* o con qué médico deseas atenderte? Actualmente tenemos disponibles:\n` +
+        `${listaEsp}\n\n` +
+        `_También puedes contarme qué síntomas tienes y yo te oriento automáticamente._`;
+      const msgBot = this.agregarMensajeBot(conv, respEsp, 'SOLICITAR_ESPECIALIDAD');
+      nuevosMensajesParaDB.push(msgBot);
+      await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+      return await this.finalizarConEnvioMeta(conv, remitente, respEsp, null, analisis);
+    }
+
     const infoMedico = await this.resolverMedicoYEspecialidad(
-      conv.especialidadSugeridaId || 1,
+      conv.especialidadSugeridaId,
       conv.especialidadSugeridaNombre
     );
     conv.especialidadSugeridaId = infoMedico.especialidadIdReal;
@@ -1316,126 +1538,203 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
     conv.medicoSugeridoId = infoMedico.medicoId;
     conv.medicoSugeridoNombre = infoMedico.medicoNombre;
 
+    // PASO B: Si aún no indicó fecha, mostrar próximos días con cupos libres y preguntar
     if (!conv.fechaDeseada) {
-      conv.fechaDeseada = siguienteDiaHabilYYYYMMDD(0);
-    }
-    const fechaTarget = conv.fechaDeseada;
-
-    if (conv.horaDeseada) {
-      const verificacion = await AgendamientoService.verificarSlotEspecifico(
-        infoMedico.medicoId,
-        fechaTarget,
-        conv.horaDeseada
-      );
-
-      if (!verificacion.disponible) {
-        conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
-        const alternativas = verificacion.alternativasDisponibles.slice(0, 4);
-        (conv as any)._horasAlternativas = alternativas.map(a => a.horaInicio);
-
-        const horaPedida12 = this.formatearHora12(conv.horaDeseada);
-        const razonTexto =
-          verificacion.motivoRechazo === 'HORA_OCUPADA'
-            ? `❌ *La hora ${horaPedida12} del día ${fechaTarget} ya está LLENA / OCUPADA* (Reservada en agenda: ${verificacion.citaExistenteCodigo}).`
-            : `⏳ *La hora ${horaPedida12} del día ${fechaTarget} está fuera del turno disponible del especialista* (Horario configurado: ${infoMedico.horarioResumen}).`;
-
-        const listaOpciones = alternativas.length > 0
-          ? alternativas
-              .map((alt, idx) => `*${idx + 1}️⃣* ${this.formatearHora12(alt.horaInicio)} (${alt.duracionMin} min)`)
-              .join('\n')
-          : 'No quedan turnos para esa fecha. Por favor indícame otro día (ej. *"mañana a las 9 am"*).';
-
-        conv.horaDeseada = undefined;
-
-        const respOcupado =
-          `${razonTexto}\n\n` +
-          `👨‍⚕️ *Médico:* ${infoMedico.medicoNombre} (${infoMedico.especialidadNombreReal})\n` +
-          `📅 *Fecha seleccionada:* ${fechaTarget}\n\n` +
-          `Por favor *prueba otra hora* respondiendo con el número de opción o escribiendo la hora:\n` +
-          `${listaOpciones}`;
-
-        const msgBot = this.agregarMensajeBot(conv, respOcupado, 'HORA_OCUPADA_ALTERNATIVAS');
-        nuevosMensajesParaDB.push(msgBot);
-        await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
-        return await this.finalizarConEnvioMeta(conv, remitente, respOcupado, null, analisis);
+      conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+      (conv as any)._esperandoDato = 'FECHA';
+      const nombresDias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+      const diasDisponibles: string[] = [];
+      let countDias = 0;
+      for (let offset = 0; offset <= 10 && countDias < 4; offset++) {
+        const { yyyyMmDd, dayOfWeek } = getPanamaDateParts(offset);
+        if (dayOfWeek === 0) continue;
+        const slots = await AgendamientoService.obtenerDisponibilidad(infoMedico.medicoId, yyyyMmDd);
+        if (slots.length > 0) {
+          diasDisponibles.push(`• *${nombresDias[dayOfWeek]} (${yyyyMmDd}):* ${slots.length} horarios disponibles`);
+          countDias++;
+        }
       }
-    }
 
-    if (!conv.cedulaPaciente) {
-      conv.estadoConversacion = 'ESPERANDO_CEDULA_FECHA';
-      const horaConfirmadaTxt = conv.horaDeseada
-        ? `a las *${this.formatearHora12(conv.horaDeseada)}*`
-        : `(primer turno disponible del día)`;
-
-      const respPedirCedula =
-        `👍 ¡Perfecto${conv.nombrePaciente ? `, *${conv.nombrePaciente}*` : ''}! Tengo disponible la fecha *${fechaTarget}* ${horaConfirmadaTxt} con *${infoMedico.medicoNombre}* (${infoMedico.especialidadNombreReal}).\n\n` +
-        (notaTriajePrevia ? `🩺 *Triaje:* ${notaTriajePrevia}\n\n` : '') +
-        `🪪 *Último paso para guardar tu cita:*\n` +
-        `Por favor escríbeme tu *Nombre completo* y tu *Cédula Panameña* (ejemplo: *"Soy Juan Pérez, cédula 8-1234-56789"*).`;
-
-      const msgBot = this.agregarMensajeBot(conv, respPedirCedula, 'SOLICITAR_CEDULA_PACIENTE');
+      const respFecha =
+        `🩺 *${infoMedico.especialidadNombreReal} — ${infoMedico.medicoNombre}*\n` +
+        (infoMedico.notaDerivacion ? `ℹ️ ${infoMedico.notaDerivacion}\n` : '') +
+        `📍 *Consultorio:* ${infoMedico.consultorioNombre}\n` +
+        (notaTriajePrevia ? `📋 *Recomendación:* ${notaTriajePrevia}\n` : '') +
+        `\n📅 *¿Para qué día deseas la cita?* Próximos días disponibles:\n` +
+        `${diasDisponibles.length > 0 ? diasDisponibles.join('\n') : '• Lunes a Sábado (' + infoMedico.horarioResumen + ')'}\n\n` +
+        `Dime el día (por ejemplo _"hoy"_, _"mañana"_, _"jueves"_ o una fecha) y, si ya sabes, la hora que prefieres.`;
+      const msgBot = this.agregarMensajeBot(conv, respFecha, 'SOLICITAR_FECHA');
       nuevosMensajesParaDB.push(msgBot);
       await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
-      return await this.finalizarConEnvioMeta(conv, remitente, respPedirCedula, null, analisis);
+      return await this.finalizarConEnvioMeta(conv, remitente, respFecha, null, analisis);
     }
 
+    const fechaTarget = conv.fechaDeseada;
+
+    // PASO C: Si ya eligió fecha pero no ha elegido hora, mostrar horarios libres numerados y preguntar
+    if (!conv.horaDeseada) {
+      const slotsDia = await AgendamientoService.obtenerDisponibilidad(infoMedico.medicoId, fechaTarget);
+      if (slotsDia.length === 0) {
+        conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+        (conv as any)._esperandoDato = 'FECHA';
+        conv.fechaDeseada = undefined;
+        const respSinCupo =
+          `😔 El día *${fechaTarget}* no tiene horarios disponibles con *${infoMedico.medicoNombre}* (${infoMedico.especialidadNombreReal}).\n\n` +
+          `¿Para qué otro día te gustaría buscar turno? (ej. *"mañana"* o *"viernes"*).`;
+        const msgBot = this.agregarMensajeBot(conv, respSinCupo, 'SIN_CUPOS_FECHA');
+        nuevosMensajesParaDB.push(msgBot);
+        await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+        return await this.finalizarConEnvioMeta(conv, remitente, respSinCupo, null, analisis);
+      }
+
+      const muestra = slotsDia.slice(0, 6);
+      conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+      (conv as any)._horasAlternativas = muestra.map(s => s.horaInicio);
+      (conv as any)._esperandoDato = 'HORA';
+
+      const listaHoras = muestra
+        .map((s, idx) => `*${idx + 1}️⃣* ${this.formatearHora12(s.horaInicio)} (${s.duracionMin} min)`)
+        .join('\n');
+
+      const respElegirHora =
+        `📅 Perfecto, revisé el día *${fechaTarget}* en *${infoMedico.especialidadNombreReal}* con *${infoMedico.medicoNombre}*.\n\n` +
+        `⏰ *¿A qué hora te gustaría tu cita?* Estos son algunos horarios libres:\n` +
+        `${listaHoras}\n\n` +
+        `Responde con el *número (1 al ${muestra.length})* o escríbeme directamente la hora que prefieres (ej. _"a las 10:30 am"_ o _"a las 2 pm"_).`;
+      const msgBot = this.agregarMensajeBot(conv, respElegirHora, 'SOLICITAR_HORA');
+      nuevosMensajesParaDB.push(msgBot);
+      await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+      return await this.finalizarConEnvioMeta(conv, remitente, respElegirHora, null, analisis);
+    }
+
+    // PASO D: Validar que la hora elegida esté realmente libre y dentro de turno
+    const verificacion = await AgendamientoService.verificarSlotEspecifico(
+      infoMedico.medicoId,
+      fechaTarget,
+      conv.horaDeseada
+    );
+
+    if (!verificacion.disponible) {
+      conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+      (conv as any)._esperandoDato = 'HORA';
+      const alternativas = verificacion.alternativasDisponibles.slice(0, 6);
+      (conv as any)._horasAlternativas = alternativas.map(a => a.horaInicio);
+
+      const horaPedida12 = this.formatearHora12(conv.horaDeseada);
+      const razonTexto =
+        verificacion.motivoRechazo === 'HORA_OCUPADA'
+          ? `❌ *La hora ${horaPedida12} del día ${fechaTarget} ya está OCUPADA* (Cita: ${verificacion.citaExistenteCodigo}).`
+          : `⏳ *La hora ${horaPedida12} del día ${fechaTarget} está fuera del turno disponible del especialista* (Horario configurado: ${infoMedico.horarioResumen}).`;
+
+      const listaOpciones = alternativas.length > 0
+        ? alternativas
+            .map((alt, idx) => `*${idx + 1}️⃣* ${this.formatearHora12(alt.horaInicio)} (${alt.duracionMin} min)`)
+            .join('\n')
+        : 'No quedan turnos para esa fecha. Por favor indícame otro día (ej. *"mañana"*).';
+
+      conv.horaDeseada = undefined;
+
+      const respOcupado =
+        `${razonTexto}\n\n` +
+        `👨‍⚕️ *Médico:* ${infoMedico.medicoNombre} (${infoMedico.especialidadNombreReal})\n` +
+        `📅 *Fecha seleccionada:* ${fechaTarget}\n\n` +
+        `¿Cuál de estas horas libres prefieres? Responde con el número o escribe la hora:\n` +
+        `${listaOpciones}`;
+
+      const msgBot = this.agregarMensajeBot(conv, respOcupado, 'HORA_OCUPADA_ALTERNATIVAS');
+      nuevosMensajesParaDB.push(msgBot);
+      await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+      return await this.finalizarConEnvioMeta(conv, remitente, respOcupado, null, analisis);
+    }
+
+    // PASO E: Solicitar Nombre y/o Cédula si faltan
+    if (!conv.cedulaPaciente || !conv.nombrePaciente) {
+      conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+      (conv as any)._esperandoDato = 'DATOS';
+      const horaConfirmadaTxt = this.formatearHora12(conv.horaDeseada);
+
+      const queFalta = !conv.nombrePaciente && !conv.cedulaPaciente
+        ? `tu *Nombre completo* y tu *Cédula Panameña* (ej. _"Angel Broce, 8-1020-1119"_)`
+        : !conv.cedulaPaciente
+          ? `tu *Cédula Panameña* (ej. _"8-1020-1119"_)`
+          : `tu *Nombre completo*`;
+
+      const respPedirDatos =
+        `👍 ¡Excelente! Tengo libre el *${fechaTarget}* a las *${horaConfirmadaTxt}* en *${infoMedico.especialidadNombreReal}* con *${infoMedico.medicoNombre}*.\n\n` +
+        (notaTriajePrevia ? `🩺 *Triaje:* ${notaTriajePrevia}\n\n` : '') +
+        `🪪 Para preparar el resumen de tu cita, por favor indícame ${queFalta}.`;
+
+      const msgBot = this.agregarMensajeBot(conv, respPedirDatos, 'SOLICITAR_CEDULA_PACIENTE');
+      nuevosMensajesParaDB.push(msgBot);
+      await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+      return await this.finalizarConEnvioMeta(conv, remitente, respPedirDatos, null, analisis);
+    }
+
+    // PASO F: Mostrar resumen completo y pedir confirmación explícita ANTES de guardar
+    const hora12Resumen = this.formatearHora12(conv.horaDeseada);
+    if (!confirmadoPorUsuario) {
+      conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
+      (conv as any)._pendienteConfirmacionFinal = true;
+      (conv as any)._esperandoDato = 'CONFIRMACION';
+
+      const respConfirmar =
+        `📋 *Ya tengo todos los datos de tu cita, ${conv.nombrePaciente}:*\n\n` +
+        `• 👤 *Paciente:* ${conv.nombrePaciente}\n` +
+        `• 🪪 *Cédula:* ${conv.cedulaPaciente}\n` +
+        `• 🩺 *Especialidad:* ${infoMedico.especialidadNombreReal}\n` +
+        `• 👨‍⚕️ *Médico:* ${infoMedico.medicoNombre}\n` +
+        `• 📅 *Fecha:* ${fechaTarget}\n` +
+        `• ⏰ *Hora:* ${hora12Resumen} (${conv.horaDeseada})\n` +
+        `• 📍 *Consultorio:* ${infoMedico.consultorioNombre}\n\n` +
+        `¿Deseas que *confirme y agende* tu cita con estos datos?\n` +
+        `Responde *«Sí»* o *«Confirmo»* para guardarla, o dime qué te gustaría cambiar (*la hora*, *el día* o *la especialidad*).`;
+
+      const msgBot = this.agregarMensajeBot(conv, respConfirmar, 'PEDIR_CONFIRMACION_FINAL');
+      nuevosMensajesParaDB.push(msgBot);
+      await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+      return await this.finalizarConEnvioMeta(conv, remitente, respConfirmar, null, analisis);
+    }
+
+    // PASO G: Confirmado por el paciente -> Guardar cita real en Supabase y entregar enlace Google Calendar + .ics
     try {
-      let citaCreada: CitaResponse;
-      let horarioFinalTexto = '';
+      (conv as any)._pendienteConfirmacionFinal = false;
+      (conv as any)._esperandoDato = null;
       const pacIdReserva = conv.pacienteId || uuidv4();
 
-      if (conv.horaDeseada) {
-        citaCreada = await AgendamientoService.reservarCita({
-          pacienteId: pacIdReserva,
-          pacienteNombre: conv.nombrePaciente || 'Paciente WhatsApp',
-          pacienteDocumento: conv.cedulaPaciente,
-          pacienteTelefono: remitente,
-          medicoId: infoMedico.medicoId,
-          especialidadId: infoMedico.especialidadIdReal,
-          consultorioId: infoMedico.consultorioId,
-          fecha: fechaTarget,
-          horaInicio: conv.horaDeseada,
-          motivoConsulta: `[WhatsApp ${remitente} · Paciente: ${conv.nombrePaciente || 'Titular'} · Cédula: ${conv.cedulaPaciente}] ${conv.resumenTriaje || 'Cita agendada por WhatsApp IA'}`,
-          canalOrigen: 'CHATBOT_WHATSAPP',
-          reservadoPor: 'PACIENTE',
-          sincronizarGoogleCalendar: true
-        });
-        horarioFinalTexto = `${this.formatearHora12(conv.horaDeseada)} (${conv.horaDeseada})`;
-      } else {
-        const auto = await AgendamientoService.asignarCitaAutomatica({
-          pacienteId: pacIdReserva,
-          pacienteNombre: conv.nombrePaciente || 'Paciente WhatsApp',
-          pacienteDocumento: conv.cedulaPaciente,
-          pacienteTelefono: remitente,
-          medicoId: infoMedico.medicoId,
-          especialidadId: infoMedico.especialidadIdReal,
-          fecha: fechaTarget,
-          motivoConsulta: `[WhatsApp ${remitente} · Paciente: ${conv.nombrePaciente || 'Titular'} · Cédula: ${conv.cedulaPaciente}] ${conv.resumenTriaje || 'Cita agendada por WhatsApp IA'}`,
-          canalOrigen: 'CHATBOT_WHATSAPP',
-          reservadoPor: 'PACIENTE'
-        });
-        citaCreada = auto.cita;
-        horarioFinalTexto = auto.horaAsignada;
-      }
+      const citaCreada = await AgendamientoService.reservarCita({
+        pacienteId: pacIdReserva,
+        pacienteNombre: conv.nombrePaciente,
+        pacienteDocumento: conv.cedulaPaciente,
+        pacienteTelefono: remitente,
+        medicoId: infoMedico.medicoId,
+        especialidadId: infoMedico.especialidadIdReal,
+        consultorioId: infoMedico.consultorioId,
+        fecha: fechaTarget,
+        horaInicio: conv.horaDeseada,
+        motivoConsulta: `[WhatsApp ${remitente} · Paciente: ${conv.nombrePaciente} · Cédula: ${conv.cedulaPaciente}] ${conv.resumenTriaje || 'Cita agendada por WhatsApp IA'}`,
+        canalOrigen: 'CHATBOT_WHATSAPP',
+        reservadoPor: 'PACIENTE',
+        sincronizarGoogleCalendar: true
+      });
+      const horarioFinalTexto = `${hora12Resumen} (${conv.horaDeseada})`;
 
       conv.pacienteId = citaCreada.pacienteId;
       conv.citaCreadaCodigo = citaCreada.codigoCita;
       conv.citaCreadaId = citaCreada.id;
       conv.estadoConversacion = 'FINALIZADA';
 
-      const nombreMostrar = conv.nombrePaciente || 'Paciente Verificado';
       const calendarLink = GoogleCalendarService.construirEnlaceGoogleCalendar({
         summary: `Cita MedPulse — ${infoMedico.especialidadNombreReal} (${infoMedico.medicoNombre})`,
-        description: `Código: ${citaCreada.codigoCita} | Paciente: ${nombreMostrar} (${conv.cedulaPaciente}) | Estado: PENDIENTE DE CONFIRMACIÓN`,
+        description: `Código: ${citaCreada.codigoCita} | Paciente: ${conv.nombrePaciente} (${conv.cedulaPaciente}) | Estado: PENDIENTE DE CONFIRMACIÓN`,
         startDateTime: citaCreada.fechaHoraInicio,
         endDateTime: citaCreada.fechaHoraFin,
         location: `MedPulse Clínica Inteligente — ${infoMedico.consultorioNombre}`
       });
       const respExito =
-        `✅ *¡SOLICITUD DE CITA REGISTRADA EN MEDPULSE!*\n\n` +
+        `✅ *¡CITA AGENDADA EN MEDPULSE!*\n\n` +
         `📋 *Código de Reserva:* ${citaCreada.codigoCita}\n` +
         `⏳ *Estado Actual:* *PENDIENTE DE CONFIRMACIÓN* (Por Administración / Secretaría)\n` +
-        `👤 *Paciente:* ${nombreMostrar}\n` +
+        `👤 *Paciente:* ${conv.nombrePaciente}\n` +
         `🪪 *Cédula:* ${conv.cedulaPaciente}\n` +
         `🩺 *Especialidad:* ${infoMedico.especialidadNombreReal}\n` +
         `👨‍⚕️ *Médico:* ${infoMedico.medicoNombre}\n` +
@@ -1443,8 +1742,8 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
         `⏰ *Hora Separada:* ${horarioFinalTexto}\n` +
         `📍 *Consultorio:* ${infoMedico.consultorioNombre}\n\n` +
         `🗓️ *Agregar a Google Calendar:*\n${calendarLink}\n\n` +
-        `✨ _Tu turno ha quedado separado en estado *PENDIENTE* para que Administración o Secretaría lo confirme en la plataforma web._\n\n` +
-        `Escribe *0* o *"menú"* si deseas hacer otra consulta.`;
+        `✨ _Tu turno ya quedó guardado en nuestra agenda para que Administración o Secretaría lo confirme._\n\n` +
+        `Escribe *0* o *"menú"* si necesitas otra consulta.`;
 
       conv.horaDeseada = undefined;
       const msgBot = this.agregarMensajeBot(conv, respExito, 'CITA_GUARDADA');
@@ -1453,13 +1752,15 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       return await this.finalizarConEnvioMeta(conv, remitente, respExito, citaCreada, analisis);
     } catch {
       const slotsRestantes = await AgendamientoService.obtenerDisponibilidad(infoMedico.medicoId, fechaTarget);
-      const sugerencias = slotsRestantes.slice(0, 4);
+      const sugerencias = slotsRestantes.slice(0, 6);
       (conv as any)._horasAlternativas = sugerencias.map(s => s.horaInicio);
+      (conv as any)._pendienteConfirmacionFinal = false;
+      (conv as any)._esperandoDato = 'HORA';
       conv.estadoConversacion = 'ESPERANDO_CONFIRMACION';
       conv.horaDeseada = undefined;
 
       const respColision =
-        `❌ *Esa hora ya está llena en la agenda del especialista.*\n` +
+        `❌ *Esa hora acaba de ocuparse en la agenda del especialista.*\n` +
         `Por favor elige otra hora disponible para el día *${fechaTarget}* respondiendo con el número:\n` +
         sugerencias.map((s, i) => `*${i + 1}️⃣* ${this.formatearHora12(s.horaInicio)} (${s.duracionMin} min)`).join('\n');
 
@@ -1472,14 +1773,16 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
 
   private static construirMenuPrincipal(nombre?: string): string {
     return (
-      `👋 ¡Hola${nombre ? ` *${nombre}*` : ''}! Bienvenido a *${this.configEmpresa.nombreEmpresa}* (${this.configEmpresa.numeroWhatsAppEmpresa}).\n\n` +
-      `Soy tu asistente clínico con IA. Puedes *elegir una respuesta rápida* enviando el número o escribirme directamente:\n\n` +
+      `👋 ¡Hola${nombre ? ` *${nombre}*` : ''}! Soy el asistente clínico de *${this.configEmpresa.nombreEmpresa}*.\n\n` +
+      `Podemos conversar libremente o puedes elegir una opción:\n\n` +
       `*1️⃣* Evaluar mis síntomas (Triaje Clínico IA)\n` +
-      `*2️⃣* Agendar cita médica (Detecto Nombre, Cédula, Fecha y Hora)\n` +
-      `*3️⃣* Ver horarios disponibles para hoy y mañana\n` +
+      `*2️⃣* Agendar una cita médica paso a paso\n` +
+      `*3️⃣* Consultar médicos, especialidades y horarios\n` +
       `*4️⃣* Información de Urgencias Médicas\n\n` +
-      `💡 *Tip rápido:* También puedes escribirme directo, por ejemplo:\n` +
-      `_"Soy Juan Pérez, cédula 8-1234-56789, quiero una cita para mañana a las 5"_`
+      `💬 *También puedes preguntarme directo*, por ejemplo:\n` +
+      `• _"¿Qué médicos y especialidades tienen?"_\n` +
+      `• _"¿Qué días atiende Cardiología?"_\n` +
+      `• _"Quiero una cita en Pediatría para mañana"_`
     );
   }
 
