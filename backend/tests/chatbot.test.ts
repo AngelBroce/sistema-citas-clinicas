@@ -3,6 +3,7 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { ChatbotService } from '../src/services/chatbot.service.js';
 import { AgendamientoService } from '../src/services/agendamiento.service.js';
+import { GoogleCalendarService } from '../src/services/googleCalendar.service.js';
 
 describe('ChatbotService — NLU, Guardrails y Agendamiento WhatsApp', () => {
   beforeEach(async () => {
@@ -113,5 +114,18 @@ describe('ChatbotService — NLU, Guardrails y Agendamiento WhatsApp', () => {
     assert.ok(respCita.citaCreada, 'Debe crear la cita en Cardiología');
     assert.equal(respCita.citaCreada?.especialidadId, 2);
     assert.match(respCita.respuestaBot, /Cardiología/i);
+    assert.match(respCita.respuestaBot, /https:\/\/calendar\.google\.com\/calendar\/render\?action=TEMPLATE/);
+    assert.match(respCita.respuestaBot, /ctz=America%2FPanama/);
+
+    const ics = GoogleCalendarService.generarArchivoICS({
+      summary: 'Cita MedPulse',
+      description: 'Prueba',
+      startDateTime: respCita.citaCreada!.fechaHoraInicio,
+      endDateTime: respCita.citaCreada!.fechaHoraFin,
+      location: 'Consultorio 201'
+    });
+    assert.match(ics, /BEGIN:VCALENDAR/);
+    assert.match(ics, /BEGIN:VEVENT/);
+    assert.match(ics, /TRIGGER:-PT30M/);
   });
 });

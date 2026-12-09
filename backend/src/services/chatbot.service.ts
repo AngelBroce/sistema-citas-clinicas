@@ -12,6 +12,7 @@ import {
 } from '../types/index.js';
 import { TriajeService } from './triaje.service.js';
 import { AgendamientoService } from './agendamiento.service.js';
+import { GoogleCalendarService } from './googleCalendar.service.js';
 import { pool } from '../config/db.js';
 import { isUuid } from '../utils/security.js';
 
@@ -520,6 +521,27 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
             }
             if (respuesta.citaCreada) {
               console.log(`[WhatsApp Live] Cita guardada en Supabase: ${respuesta.citaCreada.codigoCita}`);
+              try {
+                const icsContent = GoogleCalendarService.generarArchivoICS({
+                  uid: `${respuesta.citaCreada.codigoCita}@medpulse.clinic`,
+                  summary: `Cita MedPulse — ${respuesta.conversacion.especialidadSugeridaNombre || 'Consulta'} (${respuesta.conversacion.medicoSugeridoNombre || 'Especialista'})`,
+                  description: `Código: ${respuesta.citaCreada.codigoCita} | Paciente: ${respuesta.citaCreada.pacienteNombre} (${respuesta.citaCreada.pacienteDocumento || ''})`,
+                  startDateTime: respuesta.citaCreada.fechaHoraInicio,
+                  endDateTime: respuesta.citaCreada.fechaHoraFin,
+                  location: 'MedPulse Clínica Inteligente (Panamá)'
+                });
+                const sentCal = await sock.sendMessage(remoteJid, {
+                  document: Buffer.from(icsContent, 'utf8'),
+                  mimetype: 'text/calendar',
+                  fileName: `Cita_MedPulse_${respuesta.citaCreada.codigoCita}.ics`,
+                  caption: '📅 Toca este archivo (.ics) para guardar la cita en el calendario de tu celular (Google / Apple / Outlook).'
+                });
+                if (sentCal?.key?.id) {
+                  this.sentBotMessageIds.add(sentCal.key.id);
+                }
+              } catch (calErr) {
+                console.warn('[WhatsApp Live Calendar ICS Error]:', calErr);
+              }
             }
           }
         } catch (err) {
@@ -1402,6 +1424,13 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       conv.estadoConversacion = 'FINALIZADA';
 
       const nombreMostrar = conv.nombrePaciente || 'Paciente Verificado';
+      const calendarLink = GoogleCalendarService.construirEnlaceGoogleCalendar({
+        summary: `Cita MedPulse — ${infoMedico.especialidadNombreReal} (${infoMedico.medicoNombre})`,
+        description: `Código: ${citaCreada.codigoCita} | Paciente: ${nombreMostrar} (${conv.cedulaPaciente}) | Estado: PENDIENTE DE CONFIRMACIÓN`,
+        startDateTime: citaCreada.fechaHoraInicio,
+        endDateTime: citaCreada.fechaHoraFin,
+        location: `MedPulse Clínica Inteligente — ${infoMedico.consultorioNombre}`
+      });
       const respExito =
         `✅ *¡SOLICITUD DE CITA REGISTRADA EN MEDPULSE!*\n\n` +
         `📋 *Código de Reserva:* ${citaCreada.codigoCita}\n` +
@@ -1413,6 +1442,7 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
         `📅 *Fecha:* ${fechaTarget}\n` +
         `⏰ *Hora Separada:* ${horarioFinalTexto}\n` +
         `📍 *Consultorio:* ${infoMedico.consultorioNombre}\n\n` +
+        `🗓️ *Agregar a Google Calendar:*\n${calendarLink}\n\n` +
         `✨ _Tu turno ha quedado separado en estado *PENDIENTE* para que Administración o Secretaría lo confirme en la plataforma web._\n\n` +
         `Escribe *0* o *"menú"* si deseas hacer otra consulta.`;
 
