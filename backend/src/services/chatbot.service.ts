@@ -16,7 +16,16 @@ import { pool } from '../config/db.js';
 import { isUuid } from '../utils/security.js';
 
 export interface EntidadesExtraidasIA {
-  intencion: 'SALUDO_O_MENU' | 'OPCION_NUMERICA' | 'SINTOMAS_TRIAJE' | 'SOLICITUD_CITA_DIRECTA' | 'PROPORCIONAR_DATOS' | 'CONFIRMAR' | 'REINICIAR' | 'FUERA_DE_DOMINIO';
+  intencion:
+    | 'SALUDO_O_MENU'
+    | 'OPCION_NUMERICA'
+    | 'SINTOMAS_TRIAJE'
+    | 'CONSULTAR_DISPONIBILIDAD'
+    | 'SOLICITUD_CITA_DIRECTA'
+    | 'PROPORCIONAR_DATOS'
+    | 'CONFIRMAR'
+    | 'REINICIAR'
+    | 'FUERA_DE_DOMINIO';
   opcionElegida?: number;
   nombreExtraido?: string;
   cedulaExtraida?: string;
@@ -24,6 +33,9 @@ export interface EntidadesExtraidasIA {
   etiquetaFecha?: string; // "hoy", "mañana", "lunes", etc.
   horaExtraida?: string;  // HH:mm (24h)
   etiquetaHora?: string;  // "5:00 PM", "7:00 AM", etc.
+  especialidadSolicitadaId?: number;
+  especialidadSolicitadaNombre?: string;
+  pideDisponibilidad?: boolean;
   tieneSintomasMedicos: boolean;
 }
 
@@ -118,6 +130,7 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
 
   private static waSocket: any = null;
   private static iniciandoSocket = false;
+  private static sentBotMessageIds: Set<string> = new Set();
 
   // Caché en memoria respaldada por Supabase (conversaciones_chatbot + mensajes_chatbot)
   private static conversaciones: Map<string, ConversacionWhatsAppItem> = new Map();
@@ -438,8 +451,30 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
           if (m.type !== 'notify') return;
           for (const msg of m.messages) {
             if (!msg.message) continue;
-            const remoteJid = msg.key.remoteJid || '';
-            if (remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') continue;
+            const msgId = String(msg.key?.id || '');
+            if (msgId && this.sentBotMessageIds.has(msgId)) continue;
+
+            const remoteJid = String(msg.key?.remoteJid || '');
+            if (
+              !remoteJid ||
+              remoteJid.endsWith('@g.us') ||
+              remoteJid === 'status@broadcast' ||
+              remoteJid.endsWith('@newsletter')
+            ) {
+              continue;
+            }
+
+            const ownNum = String(sock.user?.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+            const ownLid = String(sock.user?.lid || '').split(':')[0].split('@')[0];
+            const jidAlt = String(msg.key?.remoteJidAlt || remoteJid);
+            const remoteNum = jidAlt.split('@')[0].replace(/\D/g, '');
+
+            if (msg.key?.fromMe) {
+              const esChatPropio =
+                (Boolean(ownNum) && remoteNum === ownNum) ||
+                (Boolean(ownLid) && remoteJid.startsWith(ownLid));
+              if (!esChatPropio) continue;
+            }
 
             const texto =
               msg.message.conversation ||
@@ -456,13 +491,18 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
               texto.startsWith('📅') ||
               texto.startsWith('⏳') ||
               texto.startsWith('👋') ||
-              texto.startsWith('⚠️')
+              texto.startsWith('⚠️') ||
+              texto.startsWith('🏥') ||
+              texto.startsWith('🔒') ||
+              texto.startsWith('❌') ||
+              texto.startsWith('📋')
             ) {
               continue;
             }
 
-            const numeroRemitente = '+' + remoteJid.split('@')[0].replace(/[^0-9]/g, '');
+            const numeroRemitente = remoteNum ? `+${remoteNum}` : '+50765982118';
             const pushName = msg.pushName || 'Paciente WhatsApp';
+            console.log(`[WhatsApp Live] Mensaje de ${numeroRemitente} (${pushName}): ${texto.slice(0, 80)}`);
 
             const respuesta = await this.procesarMensajeEntrante({
               telefonoRemitente: numeroRemitente,
@@ -470,7 +510,17 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
               mensajeTexto: texto
             });
 
-            await sock.sendMessage(remoteJid, { text: respuesta.respuestaBot });
+            const sent = await sock.sendMessage(remoteJid, { text: respuesta.respuestaBot });
+            if (sent?.key?.id) {
+              this.sentBotMessageIds.add(sent.key.id);
+              if (this.sentBotMessageIds.size > 500) {
+                const firstKey = this.sentBotMessageIds.values().next().value;
+                if (firstKey) this.sentBotMessageIds.delete(firstKey);
+              }
+            }
+            if (respuesta.citaCreada) {
+              console.log(`[WhatsApp Live] Cita guardada en Supabase: ${respuesta.citaCreada.codigoCita}`);
+            }
           }
         } catch (err) {
           console.error('[WhatsApp Live Message Error]:', err);
@@ -661,11 +711,39 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
     ];
     const tieneSintomasMedicos = palabrasSintomas.some(p => norm.includes(p));
 
+    // 9. Detectar especialidad explícita solicitada por el paciente
+    let especialidadSolicitadaId: number | undefined;
+    let especialidadSolicitadaNombre: string | undefined;
+    const catalogoPalabrasEsp: Array<{ regex: RegExp; id: number; nombre: string }> = [
+      { regex: /\bcardiolog[iaoa]*\b|\bcardiologo\b/, id: 2, nombre: 'Cardiología' },
+      { regex: /\bpediatr[iaoa]*\b|\bpediatra\b/, id: 3, nombre: 'Pediatría' },
+      { regex: /\bmedicina general\b|\bmedico general\b|\bconsulta general\b/, id: 1, nombre: 'Medicina General' },
+      { regex: /\btraumatolog[iaoa]*\b|\bortoped[iaoa]*\b/, id: 4, nombre: 'Traumatología y Ortopedia' },
+      { regex: /\bginecolog[iaoa]*\b|\bobstetr[iaoa]*\b/, id: 5, nombre: 'Ginecología y Obstetricia' },
+      { regex: /\bdermatolog[iaoa]*\b|\bdermatologo\b/, id: 6, nombre: 'Dermatología' },
+      { regex: /\boftalmolog[iaoa]*\b|\boftalmologo\b/, id: 7, nombre: 'Oftalmología' }
+    ];
+    for (const esp of catalogoPalabrasEsp) {
+      if (esp.regex.test(norm)) {
+        especialidadSolicitadaId = esp.id;
+        especialidadSolicitadaNombre = esp.nombre;
+        break;
+      }
+    }
+
+    // 10. Detectar consulta de días / horarios disponibles sin hora concreta aún
+    const pideDisponibilidad =
+      /\b(que dias|cuales dias|cual dia|cuales son los dias|cuales tiene[sn]?|cuales tien|cuales hay|que fechas|cuales fechas|cuando atiende|cuando tiene|dias disponible|dias disponibles|horarios disponibles|que horarios|que horas|disponibilidad|tiene disponible|tienen disponible|hay cupo|hay citas|cuando hay)\b/.test(
+        norm
+      );
+
     let intencion: EntidadesExtraidasIA['intencion'] = 'SALUDO_O_MENU';
 
     if (tieneSintomasMedicos) {
       intencion = 'SINTOMAS_TRIAJE';
-    } else if (fechaExtraida || horaExtraida || /\b(cita|turno|agendar|reservar)\b/.test(norm)) {
+    } else if (pideDisponibilidad && !horaExtraida) {
+      intencion = 'CONSULTAR_DISPONIBILIDAD';
+    } else if (fechaExtraida || horaExtraida || especialidadSolicitadaId || /\b(cita|turno|agendar|reservar)\b/.test(norm)) {
       intencion = 'SOLICITUD_CITA_DIRECTA';
     } else if (cedulaExtraida || nombreExtraido) {
       intencion = 'PROPORCIONAR_DATOS';
@@ -681,6 +759,9 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       etiquetaFecha,
       horaExtraida,
       etiquetaHora,
+      especialidadSolicitadaId,
+      especialidadSolicitadaNombre,
+      pideDisponibilidad,
       tieneSintomasMedicos
     };
   }
@@ -841,10 +922,29 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
     const analisis = this.analizarMensajeConIA(texto);
     msgUsuario.intencionDetectada = analisis.intencion;
 
+    if (conv.estadoConversacion === 'FINALIZADA' && analisis.intencion !== 'REINICIAR') {
+      conv.estadoConversacion = 'ACTIVA';
+      conv.especialidadSugeridaId = undefined;
+      conv.especialidadSugeridaNombre = undefined;
+      conv.medicoSugeridoId = undefined;
+      conv.medicoSugeridoNombre = undefined;
+      conv.fechaDeseada = undefined;
+      conv.horaDeseada = undefined;
+      conv.nivelTriaje = undefined;
+      conv.resumenTriaje = undefined;
+      conv.citaCreadaCodigo = undefined;
+      conv.citaCreadaId = undefined;
+      (conv as any)._horasAlternativas = [];
+    }
+
     if (analisis.nombreExtraido) conv.nombrePaciente = analisis.nombreExtraido;
     if (analisis.cedulaExtraida) conv.cedulaPaciente = analisis.cedulaExtraida;
     if (analisis.fechaExtraida) conv.fechaDeseada = analisis.fechaExtraida;
     if (analisis.horaExtraida) conv.horaDeseada = analisis.horaExtraida;
+    if (analisis.especialidadSolicitadaId) {
+      conv.especialidadSugeridaId = analisis.especialidadSolicitadaId;
+      conv.especialidadSugeridaNombre = analisis.especialidadSolicitadaNombre;
+    }
 
     // Si el paciente indicó cédula real y estamos con Supabase, vincularlo a su registro si ya existe
     if (conv.cedulaPaciente && this.isDbEnabled()) {
@@ -1043,6 +1143,89 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       return await this.finalizarConEnvioMeta(conv, remitente, respTriaje, null, analisis);
     }
 
+    // Consulta de días y horarios disponibles reales (sin agendar todavía hasta elegir día/hora)
+    if (analisis.intencion === 'CONSULTAR_DISPONIBILIDAD') {
+      const nombresDias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+      if (conv.especialidadSugeridaId) {
+        const infoMedico = await this.resolverMedicoYEspecialidad(
+          conv.especialidadSugeridaId,
+          conv.especialidadSugeridaNombre
+        );
+        conv.especialidadSugeridaId = infoMedico.especialidadIdReal;
+        conv.especialidadSugeridaNombre = infoMedico.especialidadNombreReal;
+        conv.medicoSugeridoId = infoMedico.medicoId;
+        conv.medicoSugeridoNombre = infoMedico.medicoNombre;
+        conv.estadoConversacion = 'ESPERANDO_CEDULA_FECHA';
+
+        const cat = await AgendamientoService.obtenerCatalogos(false, false).catch(() => null);
+        const horariosDoc = (cat?.data?.horarios_medicos || []).filter(
+          (h: any) => String(h.medico_id) === infoMedico.medicoId && h.esta_activo !== false
+        );
+        const diasUnicos = Array.from(
+          new Set<number>(horariosDoc.map((h: any) => Number(h.dia_semana)))
+        ).sort((a, b) => a - b);
+        const resumenDias =
+          diasUnicos.length > 0
+            ? diasUnicos.map(d => `${nombresDias[d] || 'Día'} (${infoMedico.horarioResumen})`).join(', ')
+            : `Lunes a Sábado (${infoMedico.horarioResumen})`;
+
+        const proximosDias: string[] = [];
+        let checked = 0;
+        for (let offset = 0; offset <= 10 && checked < 5; offset++) {
+          const { yyyyMmDd, dayOfWeek } = getPanamaDateParts(offset);
+          if (dayOfWeek === 0) continue;
+          const slots = await AgendamientoService.obtenerDisponibilidad(infoMedico.medicoId, yyyyMmDd);
+          if (slots.length > 0) {
+            const primeras = slots.slice(0, 3).map(s => this.formatearHora12(s.horaInicio)).join(', ');
+            proximosDias.push(
+              `• *${nombresDias[dayOfWeek]} ${yyyyMmDd}:* ${slots.length} turnos (ej. ${primeras})`
+            );
+            checked++;
+          }
+        }
+
+        const respDisp =
+          `📅 *Disponibilidad en ${infoMedico.especialidadNombreReal}*\n\n` +
+          (infoMedico.notaDerivacion ? `ℹ️ ${infoMedico.notaDerivacion}\n` : '') +
+          `👨‍⚕️ *Especialista:* ${infoMedico.medicoNombre}\n` +
+          `📍 *Consultorio:* ${infoMedico.consultorioNombre}\n` +
+          `🕒 *Días de atención configurados:* ${resumenDias}\n\n` +
+          `✅ *Próximos días con cupos libres:*\n` +
+          `${proximosDias.length > 0 ? proximosDias.join('\n') : '• No se encontraron cupos próximos disponibles.'}\n\n` +
+          `Para reservar en *${infoMedico.especialidadNombreReal}*, indícame el día, hora y tus datos (ej. *"Para mañana a las 10 am, soy Angel Broce, cédula 8-1020-1119"*).`;
+
+        const msgBot = this.agregarMensajeBot(conv, respDisp, 'CONSULTA_DISPONIBILIDAD_ESPECIALIDAD');
+        nuevosMensajesParaDB.push(msgBot);
+        await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+        return await this.finalizarConEnvioMeta(conv, remitente, respDisp, null, analisis);
+      }
+
+      const fManana = siguienteDiaHabilYYYYMMDD(1);
+      const cat = await AgendamientoService.obtenerCatalogos(false, false).catch(() => null);
+      const medicosLista = cat?.data?.medicos?.length
+        ? cat.data.medicos.slice(0, 4)
+        : [
+            { id: 'c0000000-0000-0000-0000-000000000001', nombres: 'Roberto', apellidos: 'Mendoza Valdivia' },
+            { id: 'c0000000-0000-0000-0000-000000000002', nombres: 'Carmen', apellidos: 'Silva Rojas' }
+          ];
+      const bloquesDisponibilidad: string[] = [];
+      for (const doc of medicosLista) {
+        const slots = await AgendamientoService.obtenerDisponibilidad(String(doc.id), fManana);
+        const muestra = slots.length > 0
+          ? slots.slice(0, 4).map(s => `${this.formatearHora12(s.horaInicio)} (${s.duracionMin}m)`).join(', ')
+          : 'Sin turnos libres ese día';
+        bloquesDisponibilidad.push(`👨‍⚕️ *Dr(a). ${doc.nombres} ${doc.apellidos}:*\nTurnos libres: ${muestra}`);
+      }
+      const respGeneral =
+        `🕒 *Horarios Disponibles Próximos (${fManana}):*\n\n` +
+        `${bloquesDisponibilidad.join('\n\n')}\n\n` +
+        `Dime qué especialidad (ej. *Cardiología*, *Pediatría* o *Medicina General*), día, hora y tu cédula para agendarte.`;
+      const msgBot = this.agregarMensajeBot(conv, respGeneral, 'CONSULTA_DISPONIBILIDAD');
+      nuevosMensajesParaDB.push(msgBot);
+      await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+      return await this.finalizarConEnvioMeta(conv, remitente, respGeneral, null, analisis);
+    }
+
     // Solicitud directa de cita o confirmación de datos
     if (
       analisis.intencion === 'SOLICITUD_CITA_DIRECTA' ||
@@ -1051,6 +1234,33 @@ REGLAS DE CÓMO NO RESPONDER (GUARDRAILS ESTRICTOS):
       conv.estadoConversacion === 'ESPERANDO_CEDULA_FECHA' ||
       conv.estadoConversacion === 'ESPERANDO_CONFIRMACION'
     ) {
+      if (
+        analisis.intencion === 'SOLICITUD_CITA_DIRECTA' &&
+        analisis.especialidadSolicitadaId &&
+        !conv.fechaDeseada &&
+        !conv.horaDeseada
+      ) {
+        const infoMedico = await this.resolverMedicoYEspecialidad(
+          analisis.especialidadSolicitadaId,
+          analisis.especialidadSolicitadaNombre
+        );
+        conv.especialidadSugeridaId = infoMedico.especialidadIdReal;
+        conv.especialidadSugeridaNombre = infoMedico.especialidadNombreReal;
+        conv.medicoSugeridoId = infoMedico.medicoId;
+        conv.medicoSugeridoNombre = infoMedico.medicoNombre;
+        conv.estadoConversacion = 'ESPERANDO_CEDULA_FECHA';
+
+        const respEsp =
+          `🩺 *${infoMedico.especialidadNombreReal} — ${infoMedico.medicoNombre}*\n\n` +
+          (infoMedico.notaDerivacion ? `ℹ️ ${infoMedico.notaDerivacion}\n` : '') +
+          `📍 *Consultorio:* ${infoMedico.consultorioNombre}\n` +
+          `🕒 *Horario:* ${infoMedico.horarioResumen}\n\n` +
+          `Indícame para qué *fecha y hora* deseas la cita junto con tu *Nombre y Cédula Panameña* (o pregunta _"¿qué días tiene disponibles?"_).`;
+        const msgBot = this.agregarMensajeBot(conv, respEsp, 'SOLICITAR_FECHA_ESPECIALIDAD');
+        nuevosMensajesParaDB.push(msgBot);
+        await this.persistirEnSupabase(conv, nuevosMensajesParaDB);
+        return await this.finalizarConEnvioMeta(conv, remitente, respEsp, null, analisis);
+      }
       return await this.intentarCerrarOCompletarCita(conv, remitente, analisis, undefined, nuevosMensajesParaDB);
     }
 

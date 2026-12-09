@@ -89,4 +89,29 @@ describe('ChatbotService — NLU, Guardrails y Agendamiento WhatsApp', () => {
     assert.equal(respConfirmada.citaCreada?.estado, 'PENDIENTE');
     assert.equal(respConfirmada.citaCreada?.pacienteDocumento, '8-999-1234');
   });
+
+  it('muestra días disponibles de Cardiología al consultar disponibilidad y agenda en Cardiología', async () => {
+    const telCardio = '+507 6555-8822';
+    ChatbotService.reiniciarConversacion(telCardio);
+
+    const respDisp = await ChatbotService.procesarMensajeEntrante({
+      telefonoRemitente: telCardio,
+      mensajeTexto: 'Soy ange broce cedula 8-1011-2269 y quiero una cita para cardiología cuales tiene'
+    });
+
+    assert.equal(respDisp.citaCreada, null);
+    assert.equal(respDisp.conversacion.especialidadSugeridaId, 2);
+    assert.match(respDisp.respuestaBot, /Cardiología/i);
+    assert.match(respDisp.respuestaBot, /Roberto Mendoza Valdivia/i);
+    assert.match(respDisp.respuestaBot, /Próximos días con cupos libres/i);
+
+    const respCita = await ChatbotService.procesarMensajeEntrante({
+      telefonoRemitente: telCardio,
+      mensajeTexto: 'Para mañana a las 10 am, soy Angel Broce, cédula 8-1020-1119'
+    });
+
+    assert.ok(respCita.citaCreada, 'Debe crear la cita en Cardiología');
+    assert.equal(respCita.citaCreada?.especialidadId, 2);
+    assert.match(respCita.respuestaBot, /Cardiología/i);
+  });
 });

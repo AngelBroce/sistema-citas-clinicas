@@ -15,6 +15,7 @@ router.get('/config', WhatsAppController.obtenerConfiguracion);
 router.post('/config', requerirRoles(['ADMINISTRADOR', 'RECEPCIONISTA']), WhatsAppController.actualizarConfiguracion);
 
 // Generación y estado del Código QR de conexión en vivo con WhatsApp
+router.get('/qr-view', WhatsAppController.renderizarVistaQR);
 router.get('/qr', WhatsAppController.obtenerQR);
 router.post('/qr/iniciar', requerirRoles(['ADMINISTRADOR', 'RECEPCIONISTA']), WhatsAppController.iniciarQR);
 
